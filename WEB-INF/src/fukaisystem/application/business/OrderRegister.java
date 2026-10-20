@@ -132,7 +132,11 @@ public class OrderRegister extends ServiceFoundation {
 		boolean isParentEditable = true; // 納品書番号が入ったデータが１つでもあるか
 		taxMap = new HashMap<Integer, DeliverySlip>(); // 指定納品書のデータ
 		List<Vector<Object>> regVector = new ArrayList<Vector<Object>>();
+		// 〆後の納品書日のため、納品書を付けずに登録した行の番号(1 始まり。画面の行番号と同じ)
+		List<Integer> closedSlipRows = new ArrayList<Integer>();
+		int rowNumber = 0;
 		for (Vector<Object> record : odd.getDataVector()) {
+			rowNumber++;
 			boolean closeFlg = false;
 			boolean matchFlg = false;
 			if (
@@ -209,10 +213,15 @@ public class OrderRegister extends ServiceFoundation {
 						record.set(SLIP_TAX_INDEX, 0);
 						record.set(SLIP_CHECKED_INDEX, false);
 						regVector.add(record);
-						addError("〆後の納品書日では登録できません");
+						closedSlipRows.add(rowNumber);
 					}
 				}
 			}
+		}
+		if (!closedSlipRows.isEmpty()) {
+			// 〆後の納品書日の納品書は登録できないが、行そのものは納品書を付けずに登録する。
+			// 登録は止めないので、エラーではなく警告として知らせる
+			addWarning(joinRowNumbers(closedSlipRows) + "行目は納品書日が〆後のため、納品書を付けずに登録しました");
 		}
 		// if(closeFlg) addError("〆後の納品書日が入力されている行があります\n納品書データは〆後の日付で登録できません");
 		//////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -569,6 +578,24 @@ public class OrderRegister extends ServiceFoundation {
 	private String productionNo(int orderNum1, int orderNum2, String orderNum3) {
 		String branchNo = orderNum3 == null ? "" : orderNum3.trim();
 		return orderNum1 + "-" + orderNum2 + (branchNo.isEmpty() ? "" : " " + branchNo);
+	}
+
+	/**
+	 * 行番号を「1、3、5」の形に並べる(注文画面のメッセージと同じ書き方)
+	 *
+	 * @param rows 行番号(1 始まり)
+	 *
+	 * @return 読点で区切った行番号
+	 */
+	private static String joinRowNumbers(List<Integer> rows) {
+		StringBuilder sb = new StringBuilder();
+		for (Integer row : rows) {
+			if (sb.length() > 0) {
+				sb.append("、");
+			}
+			sb.append(row);
+		}
+		return sb.toString();
 	}
 
 	private class DeliverySlip {
