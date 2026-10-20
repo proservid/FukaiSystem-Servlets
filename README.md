@@ -109,6 +109,8 @@ docker compose up -d --build
 ```
 
 `reloadable="true"` のため、IDE で `WEB-INF/classes` へコンパイルすれば自動で再読み込みされる。
+ただし `web.xml` だけを変えた場合は再読み込みされない（設定ファイルが削除されないよう `autoDeploy="false"` にしているため、`WatchedResource` の `web.xml` は監視されない）。
+サーブレットを追加したときなどは、読み込み済みのクラス（例 `WEB-INF/classes/fukaisystem/foundation/ServiceFoundation.class`）を再コンパイルするか更新日時を変えて、再読み込みさせること。
 リモートデバッグは `localhost:5006`（設定は [.vscode/launch.json](.vscode/launch.json)）。
 
 同じ Tomcat 上で部品入荷確認アプリ（`/FukaiTracker`）が併存している。
@@ -176,6 +178,38 @@ FukaiTracker 側は図面番号を内部の図面IDに変換し、部品番号�
 > `T_在庫_子` は登録のたびに全行 DELETE → 再 INSERT されるため、入庫年月日が入っているというだけでは今回入荷したのか判別できない。
 > DELETE の前に「図面番号＋部品番号」（部品に紐付かない材料の行は「品名＋数量」）ごとの入荷済み件数を控え、その差分だけを通知している。
 > 画面側も、これらを変更した行では入荷チェックを付けられないようにしている。
+
+## 製番に紐づく見積の材料（getQuotationMaterials）
+
+[GetQuotationMaterials](WEB-INF/src/fukaisystem/application/business/GetQuotationMaterials.java)
+（`business/getQuotationMaterials`）は、製番に紐づく見積の材料を返す読み取り専用のサーブレット。
+仕入先別の注文データを作る CLI（[Applications/CLI/quotation-order](../CLI/quotation-order)）が使う。
+
+| 方向 | 内容 |
+|---|---|
+| 入力 | `ProductNumber`（製作期・製作番号・製作枝番。`NumCheck` と同じ DTO） |
+| 出力 | `QuotationMaterialsDTO`（製作親ID・製作の案件名・紐づく見積番号・材料行） |
+
+- 対象は `T_見積製作` で製作に紐づく見積**すべて**。その見積が他の製作にも紐づいていても対象にする
+- 材料は見積書の行（`T_見積_子`）にぶら下がる `T_見積_材料`。加工（`T_見積_加工`）は仕入先を持たないため返さない
+- 原価は `ROUND(単価*数量, 0)`（`GetSummary` と同じ式＝見積画面の原価列と同じ値）
+- 仕入先名は `SetLabel` と同じ組み立て（種別CD で ㈱/㈲、支店名を半角スペースで連結）。
+  注文画面が入荷通知に送る仕入先名とそろえるため。`M_法人` に同じ仕入先CDが複数あっても
+  材料行が増えないよう、JOIN ではなく `OUTER APPLY (SELECT TOP 1 ...)` で引く
+- 製番の製作が無ければ null を返す。製番の製作が複数ある場合（製番に一意制約が無い）はエラー。
+  紐づく見積が無ければ、見積番号・材料行とも空のまま返す
+
+材料行の列位置は `QuotationMaterialsDTO` の定数で定義してあり、サーバーと CLI で同じ定数を使う。
+
+> **`QuotationMaterialsDTO` は次の2か所に同じ内容で存在する**（`ProductNumber` は業務クライアントを含め3か所）。
+> serialVersionUID を明示していないため、1か所でも変えたら両方を同じ内容にすること。
+> 食い違うと受信時に `InvalidClassException` になる。
+>
+> 1. `WEB-INF/src/fukaisystem/dto/business/QuotationMaterialsDTO.java`
+> 2. `Applications/CLI/quotation-order/src/main/java/fukaisystem/dto/business/QuotationMaterialsDTO.java`
+
+開発環境の確認用データは [sql/T_見積_親子_ダミーデータ.sql](sql/T_見積_親子_ダミーデータ.sql)。
+製作・在庫のダミーデータを流したあとに流す（製作のスクリプトが `T_見積製作` を消すため）。
 
 ## ライブラリ
 

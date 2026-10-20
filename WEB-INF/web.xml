@@ -550,6 +550,15 @@
 	</servlet-mapping>
 
 	<servlet>
+		<servlet-name> business.getQuotationMaterials </servlet-name>
+		<servlet-class> fukaisystem.application.business.GetQuotationMaterials </servlet-class>
+	</servlet>
+	<servlet-mapping>
+		<servlet-name> business.getQuotationMaterials </servlet-name>
+		<url-pattern> /business/getQuotationMaterials </url-pattern>
+	</servlet-mapping>
+
+	<servlet>
 		<servlet-name> business.getRecord </servlet-name>
 		<servlet-class> fukaisystem.application.business.GetRecord </servlet-class>
 	</servlet>
