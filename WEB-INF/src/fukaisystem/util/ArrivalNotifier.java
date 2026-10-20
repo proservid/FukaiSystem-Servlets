@@ -127,13 +127,13 @@ public final class ArrivalNotifier {
 	 * @param arrival 通知する入荷
 	 *
 	 * @return 成功した場合は {@code null}。失敗した場合はその理由。
-	 *         再送する価値がある理由には先頭に {@link #RETRIABLE} を付ける
+	 * 再送する価値がある理由には先頭に {@link #RETRIABLE} を付ける
 	 */
 	private static String trySend(String endpoint, Arrival arrival) {
 		HttpURLConnection connection = null;
 		try {
 			// new URL(String) は新しい JDK で非推奨のため URI 経由で組み立てる
-			connection = (HttpURLConnection) new URI(endpoint).toURL().openConnection();
+			connection = (HttpURLConnection)new URI(endpoint).toURL().openConnection();
 			connection.setRequestMethod("POST");
 			connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
 			connection.setConnectTimeout(TIMEOUT_MILLIS);
@@ -179,7 +179,7 @@ public final class ArrivalNotifier {
 	private static boolean waitBeforeRetry(int attempt) {
 		long ceiling = Math.min(MAX_BACKOFF_MILLIS, BASE_BACKOFF_MILLIS << (attempt - 1));
 		try {
-			Thread.sleep((long) (ceiling * ThreadLocalRandom.current().nextDouble()));
+			Thread.sleep((long)(ceiling * ThreadLocalRandom.current().nextDouble()));
 			return true;
 		} catch (InterruptedException e) {
 			// コンテキストの停止などで割り込まれた場合。フラグを戻して呼び出し元に任せる
@@ -191,9 +191,14 @@ public final class ArrivalNotifier {
 	/**
 	 * 通知する入荷 1 件
 	 *
-	 * 在庫親ID・明細IDは在庫明細(T_在庫_子)の主キーで、部品入荷確認アプリはこの 2 つから
-	 * 入荷イベント ID を組み立てる。入荷済み一覧取得(GET /api/arrivals)も同じ主キーから
-	 * ID を作るため、同じ入荷が別の ID になることがなく、工場モニタが重複表示しない。
+	 * 入荷イベントIDは、入荷を登録したときに振って在庫明細(T_在庫_子)に保持している値で、
+	 * 部品入荷確認アプリはこれで工場モニタの重複受信を排除する。入荷済み一覧取得
+	 * (GET /api/arrivals)も同じ列を読むため、同じ入荷が別の ID になることがなく、
+	 * 工場モニタが重複表示しない。
+	 *
+	 * 在庫親ID・明細IDは在庫明細の主キーで、部品入荷確認アプリが部品表の注文明細と
+	 * 突き合わせるのに使う。明細IDは登録のたびに行の並び順で振り直すため、
+	 * 入荷の識別(入荷イベントID)には使わない。
 	 *
 	 * 製番・仕入先名は必須。図面番号・部品番号を指定すると、部品入荷確認アプリ側で
 	 * その部品を入荷済にする。部品に紐付かない材料の行では両方とも指定しない。
@@ -203,6 +208,8 @@ public final class ArrivalNotifier {
 		private final int stockParentId;
 
 		private final int stockDetailId;
+
+		private final String arrivalId;
 
 		private final String productionNo;
 
@@ -216,10 +223,13 @@ public final class ArrivalNotifier {
 
 		private final String location;
 
-		public Arrival(int stockParentId, int stockDetailId, String productionNo, String supplier,
-			String partName, String drawingNo, Integer partNo, String location) {
+		public Arrival(
+			int stockParentId, int stockDetailId, String arrivalId, String productionNo, String supplier,
+			String partName, String drawingNo, Integer partNo, String location
+		) {
 			this.stockParentId = stockParentId;
 			this.stockDetailId = stockDetailId;
+			this.arrivalId = arrivalId;
 			this.productionNo = productionNo;
 			this.supplier = supplier;
 			this.partName = partName;
@@ -243,6 +253,7 @@ public final class ArrivalNotifier {
 			StringBuilder sb = new StringBuilder();
 			sb.append("{\"stockParentId\":").append(stockParentId);
 			sb.append(",\"stockDetailId\":").append(stockDetailId);
+			sb.append(",\"arrivalId\":").append(quote(arrivalId));
 			sb.append(",\"productionNo\":").append(quote(productionNo));
 			sb.append(",\"supplier\":").append(quote(supplier));
 			if (partName != null && !partName.trim().isEmpty()) {
@@ -292,7 +303,7 @@ public final class ArrivalNotifier {
 					break;
 				default:
 					if (c < 0x20) {
-						sb.append(String.format("\\u%04x", (int) c));
+						sb.append(String.format("\\u%04x", (int)c));
 					} else {
 						sb.append(c);
 					}
