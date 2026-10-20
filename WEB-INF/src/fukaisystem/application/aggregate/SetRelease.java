@@ -12,15 +12,21 @@ import javax.servlet.ServletResponse;
 import fukaisystem.foundation.ServiceFoundation;
 
 /**
- * テーブルの内容と列情報を取得するためのクラス
- * 
+ * 指定した年月の〆を解除する
+ *
+ * その期間の指定納品書の〆FLG を下ろす。納品書の無い月を〆たときに入れた印の指定納品書
+ * (ID が負。{@link SetClose})は消す。
+ *
  * @author kameura
  *
  */
 public class SetRelease extends ServiceFoundation {
 
+	/**
+	 * 〆の解除と印の削除を 1 つのトランザクションで行うため、transaction を上書きする
+	 */
 	@Override
-	public Object access(Connection c, ServletResponse response, Object o) throws IOException, SQLException {
+	public Object transaction(Connection c, ServletResponse response, Object o) throws IOException, SQLException {
 
 		Date from = cast(response, o, Date.class);
 		Calendar target = Calendar.getInstance();
@@ -64,7 +70,19 @@ public class SetRelease extends ServiceFoundation {
 			ps.setDate(n++, month == 1 ? from : from2); // 納品
 			ps.setDate(n++, month == 12 ? to : to2); // 納品
 			ps.executeUpdate();
-			return false;
 		}
+		// 納品書の無い月を〆たときに入れた印は、解除したら要らないので消す。
+		// 実在の納品書を消さないよう、念のため ID が負のものに限る
+		try (
+			PreparedStatement ps = c.prepareStatement(
+				"DELETE FROM T_指定納品書 WHERE ID < 0 AND 納品書日>=? AND 納品書日<?"
+			);
+		) {
+			int n = 1;
+			ps.setDate(n++, month == 1 ? from : from2); // 納品
+			ps.setDate(n++, month == 12 ? to : to2); // 納品
+			ps.executeUpdate();
+		}
+		return false;
 	}
 }
