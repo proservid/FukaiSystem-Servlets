@@ -157,6 +157,12 @@ webapp はまたぐが同じ Tomcat・同じ JVM なので、通信はループ�
 **入荷そのものは `T_在庫_子` への登録で成立している。** 
 FukaiTracker の入荷一覧（`GET /api/arrivals`）はこのテーブルを直接読むため、この POST は「今入荷した」ことを即座に伝える通知にすぎず、FukaiTracker 側は何も保存しない。
 
+**通知するのは、大分類CD が 1（材料費）・2（部品集製品）・5（外注費）の明細だけ**である
+（[ArrivalNotifier#isTargetCategory](WEB-INF/src/fugasystem/util/ArrivalNotifier.java)）。
+ほかの明細（消耗品・運賃など）も入庫年月日と入荷イベントIDは登録するが、通知はしない。
+FugaTracker の入荷一覧と部品表も同じ条件で `T_在庫_子` を読むので（`Arrivals#TARGET_DETAIL_CONDITION`）、
+条件を変えるときは両方をそろえること。
+
 送るのは **在庫親ID・明細ID・入荷イベントID・製番・仕入先名・品名・図面番号・部品番号・入庫場所**。
 入荷イベントIDは、新たに入荷となった明細に `OrderRegister` が振る UUID で、`T_在庫_子.入荷イベントID` に保持する。
 FugaTracker の入荷一覧も同じ列を読むため、同じ入荷が WebSocket と一覧で別のIDになることがなく、工場モニタが重複表示しない。
@@ -224,6 +230,35 @@ FukaiTracker 側は図面番号を内部の図面IDに変換し、部品番号�
 
 開発環境の確認用データは [sql/T_見積_親子_ダミーデータ.sql](sql/T_見積_親子_ダミーデータ.sql)。
 製作・在庫のダミーデータを流したあとに流す（製作のスクリプトが `T_見積製作` を消すため）。
+
+## 〆処理（setClose・setRelease・getState）
+
+月の〆は、指定納品書（`T_指定納品書`）の〆FLG だけで表す。〆を記録する表は別に無い。
+
+| サーブレット | 動き |
+|---|---|
+| [SetClose](WEB-INF/src/fugasystem/application/aggregate/SetClose.java)（`aggregate/setClose`） | その年月の指定納品書の〆FLG を立てる。1 件も無ければ、印の指定納品書を入れる |
+| [SetRelease](WEB-INF/src/fugasystem/application/aggregate/SetRelease.java)（`aggregate/setRelease`） | その年月の指定納品書の〆FLG を下ろし、印の指定納品書（ID が負）を消す |
+| [GetState](WEB-INF/src/fugasystem/application/aggregate/GetState.java)（`aggregate/getState`） | その年月の指定納品書の〆FLG を返す（印も見る） |
+
+入力はどれも、その年月の 1 日（`java.sql.Date`）。〆と解除は、それぞれ 1 つのトランザクションで行う。
+期間は 2014 年以後は月末〆、2013 年以前は 25 日〆。
+
+**印の指定納品書**は、納品書の無い月を〆たことを残すためのもの。
+
+| 列 | 値 |
+|---|---|
+| ID | `-yyyyMM`（例: 2026 年 9 月なら `-202609`）。実在の納品書№は 10 以上なので、負の ID とはぶつからない |
+| 納品書日 | その月の 1 日 |
+| 消費税 | 0 |
+| 〆FLG | true |
+
+注文の登録（`OrderRegister`）は、納品書日の月に〆済みの指定納品書があるかで〆た月かを判定する。
+印があるので、納品書の無いまま〆た月の日付も弾ける。この仕組みより前に、納品書の無いまま〆た月には印が無い（実務上は無い）。
+
+印は注文明細から参照されないので、集計の金額と仕入消費税は変わらない。ただし `T_指定納品書` から集計する帳票
+（仕②〜⑤・科目確認表。月次・年次）では、印が「合計」と書かれた空の行として 1 行増える。
+注文の登録のたびに行う「参照されない指定納品書の削除」は、〆済みのものを消さないので、印は残る。
 
 ## ライブラリ
 

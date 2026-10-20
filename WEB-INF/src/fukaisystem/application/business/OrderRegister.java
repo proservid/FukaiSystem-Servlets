@@ -29,6 +29,7 @@ import fukaisystem.util.ArrivalNotifier;
  *
  * 入荷年月日が新たに入力された部品は、部品入荷確認アプリ(FugaTracker)へ
  * 入荷として通知する。通知はコミット後に行う({@link #access} を参照)。
+ * 通知するのは対象の大分類の行だけである({@link ArrivalNotifier#isTargetCategory})。
  *
  * <p>
  * 新たに入荷となった行には入荷イベントIDを振り、在庫明細に保持する。FugaTracker は
@@ -55,6 +56,11 @@ import fukaisystem.util.ArrivalNotifier;
  * <p>
  * 〆後の納品書日を弾く判定でも T_指定納品書 をロックする。判定と登録の間に
  * {@link fukaisystem.application.aggregate.SetClose} で〆られると、〆後のデータが登録できてしまう。
+ *
+ * <p>
+ * 〆済みの納品書が付いた登録済みの行は、そのまま残す。〆済みの納品書・〆た月の納品書日を
+ * 新しく付けた行は、納品書を外して登録し、警告を返す。〆の前に読み込んだ画面からの登録
+ * (画面が〆済みとして送ってきた行が DB と合わない)は、何も登録せずにエラーを返す。
  */
 public class OrderRegister extends ServiceFoundation {
 
@@ -86,6 +92,9 @@ public class OrderRegister extends ServiceFoundation {
 
 	/** 〆FLGの列位置 */
 	private static final int SLIP_CLOSED_INDEX = 21;
+
+	/** 〆の前に読み込んだ画面から登録しようとしたときのエラー */
+	static final String STALE_CLOSED_SLIP_ERROR = "読み込んだ後に納品書が〆られたため登録できません\n注文を読み直してから登録してください";
 
 	/**
 	 * 今回の登録で新たに入荷となった部品。コミット後に通知する
@@ -124,114 +133,100 @@ public class OrderRegister extends ServiceFoundation {
 	public Object transaction(Connection c, ServletResponse response, Object o) throws IOException, SQLException {
 
 		OrderDocumentDTO odd = cast(response, o, OrderDocumentDTO.class);
-		int orderID = -1;
+		int orderID = odd.orderID();
 		Map<Integer, DeliverySlip> taxMap = null;
 		// 登録前に入荷済だった行の入荷イベントID(部品を表すキーごと)。新規登録の場合は空のまま
 		Map<String, LinkedList<String>> previousArrivals = new HashMap<String, LinkedList<String>>();
+		// この注文そのものを更新・削除する登録か(新規や、別の注文として登録し直す場合は false)
+		boolean isSameOrder = orderID != 0 && (odd.orderSlipNum() != 0 || odd.orderNum1() + odd.orderNum2() == 0);
+		// 登録前からこの注文に付いていた〆済みの納品書の行数(納品書番号ごと)
+		Map<Integer, Integer> registeredClosedSlips = new HashMap<Integer, Integer>();
+		if (orderID != 0) {
+			// 入荷済・〆済みの行を集めてから明細を入れ直し終えるまで、この注文への割り込みを防ぐ。
+			// 納品書(T_指定納品書)より先にロックする(親テーブルから順にロックする決まり)
+			lock(c, "T_在庫_親", "在庫親ID=?", orderID);
+			// 明細を入れ直す前に、どの部品が既に入荷済だったかを控えておく
+			// (入荷通知の差分判定と、入荷イベントIDの引き継ぎ用)
+			previousArrivals = findArrivals(c, orderID);
+			if (isSameOrder) {
+				registeredClosedSlips = findClosedSlips(c, orderID);
+			}
+		}
 
 		boolean isParentEditable = true; // 納品書番号が入ったデータが１つでもあるか
 		taxMap = new HashMap<Integer, DeliverySlip>(); // 指定納品書のデータ
 		List<Vector<Object>> regVector = new ArrayList<Vector<Object>>();
-		// 〆後の納品書日のため、納品書を付けずに登録した行の番号(1 始まり。画面の行番号と同じ)
+		// 画面から〆済みの行として届き、そのまま残す行の数(納品書番号ごと)
+		Map<Integer, Integer> keptClosedSlips = new HashMap<Integer, Integer>();
+		// 〆後の納品書のため、納品書を付けずに登録した行の番号(1 始まり。画面の行番号と同じ)
 		List<Integer> closedSlipRows = new ArrayList<Integer>();
 		int rowNumber = 0;
 		for (Vector<Object> record : odd.getDataVector()) {
 			rowNumber++;
-			boolean closeFlg = false;
-			boolean matchFlg = false;
 			if (
 				record.get(SLIP_NO_INDEX) == null || record.get(SLIP_DATE_INDEX) == null
 					|| !(Boolean)record.get(SLIP_CHECKED_INDEX)
 			) { // 納品書番号か納品日がnullまたは納品書チェックなし
 				// 納品書入力をクリアし、登録用データに追加
-				record.set(SLIP_NO_INDEX, 0);
-				record.set(SLIP_DATE_INDEX, null);
-				record.set(SLIP_TAX_INDEX, 0);
-				record.set(SLIP_CHECKED_INDEX, false);
+				clearSlip(record);
 				regVector.add(record);
-			} else {
-				// 〆後の日付の指定納品書を追加させない
-				try (
-					PreparedStatement ps = c.prepareStatement(
-						"select * from T_指定納品書 WITH (UPDLOCK, HOLDLOCK)"
-							+ " WHERE 納品書日>=? and 納品書日<? and 〆FLG='true'"
-					);
-				) {
-					java.util.Date d = (java.util.Date)record.get(SLIP_DATE_INDEX);
-					Calendar cal = Calendar.getInstance();
-					cal.setTime(d);
-					cal.set(Calendar.DATE, 1); // その月の１日
-					ps.setDate(1, new Date(cal.getTimeInMillis()));
-					cal.add(Calendar.MONTH, 1); // 翌月１日
-					ps.setDate(2, new Date(cal.getTimeInMillis()));
-					try (ResultSet rs = ps.executeQuery();) {
-						while (rs.next()) {
-							// 一致する納品書データがあるか
-							if (rs.getInt("ID") == (Integer)record.get(SLIP_NO_INDEX)) {
-								if ((Boolean)record.get(SLIP_CLOSED_INDEX)) {
-									matchFlg = true;
-									// 1行でも指定納品書が〆られていたら親データの編集を不可に
-									isParentEditable = false;
-									// 〆後なので変更されてはいないはずだが念のため登録データをセットしておく(IDは一致確認済)
-									record.set(SLIP_DATE_INDEX, rs.getDate("納品書日"));
-									record.set(SLIP_TAX_INDEX, rs.getInt("消費税"));
-									record.set(SLIP_CHECKED_INDEX, true);
-									record.set(SLIP_CLOSED_INDEX, true);
-									regVector.add(record);
-								}
-							}
-							// 一致する納品書データがなくてもその月が〆られてさえいれば(その行の)closeFlgをtrueに
-							closeFlg = true;
-						}
-					}
-				}
-				if (!closeFlg) { // その行の納品書日が〆後の日付でなければ
-					// データはそのまま使用
+				continue;
+			}
+			int slipNo = (Integer)record.get(SLIP_NO_INDEX);
+			DeliverySlip closedSlip = findClosedSlip(c, slipNo);
+			if (closedSlip != null) {
+				if (isSameOrder && (Boolean)record.get(SLIP_CLOSED_INDEX)) {
+					// 登録済みの〆後の行は、そのまま残す(画面でも編集・削除させていない)
+					// 1行でも指定納品書が〆られていたら親データの編集を不可に
+					isParentEditable = false;
+					// 〆後なので変更されてはいないはずだが念のため登録データをセットしておく
+					record.set(SLIP_DATE_INDEX, closedSlip.getDate());
+					record.set(SLIP_TAX_INDEX, closedSlip.getTax());
+					record.set(SLIP_CHECKED_INDEX, true);
+					record.set(SLIP_CLOSED_INDEX, true);
 					regVector.add(record);
-					// 納品書番号、納品書日、消費税、〆FLGをMapにセット（後でT_指定納品書にmergeするため）
-					if (
-						!taxMap.containsKey(record.get(SLIP_NO_INDEX))
-							|| !(Boolean)record.get(SLIP_CLOSED_INDEX)
-					) {
-						// 納品書番号が同じデータ又は〆後データは省く
-						taxMap.put(
-							(Integer)record.get(SLIP_NO_INDEX),
-							new DeliverySlip(
-								new Date(((java.util.Date)record.get(SLIP_DATE_INDEX)).getTime()),
-								record.get(SLIP_TAX_INDEX) == null ? 0 : (Integer)record.get(SLIP_TAX_INDEX)
-							)
-						);
-					}
+					keptClosedSlips.merge(slipNo, 1, Integer::sum);
 				} else {
-					// 〆後の日付で
-					if (!matchFlg) {
-						// 登録されていない番号 または
-						// 登録はあるが〆Flgがfalse(=番号入力ミス)
-						// クリアし、登録用データに追加
-						record.set(SLIP_NO_INDEX, 0);
-						record.set(SLIP_DATE_INDEX, null);
-						record.set(SLIP_TAX_INDEX, 0);
-						record.set(SLIP_CHECKED_INDEX, false);
-						regVector.add(record);
-						closedSlipRows.add(rowNumber);
-					}
+					// 〆済みの納品書を新しく付けた(付け替えた)行。〆済みの納品書は変えられないので、
+					// 納品書日が〆ていない月でも、納品書を外して登録する
+					clearSlip(record);
+					regVector.add(record);
+					closedSlipRows.add(rowNumber);
+				}
+			} else if (isClosedMonth(c, (java.util.Date)record.get(SLIP_DATE_INDEX))) {
+				// 納品書日が〆た月に入る納品書を新しく付けた行。納品書を外して登録する
+				clearSlip(record);
+				regVector.add(record);
+				closedSlipRows.add(rowNumber);
+			} else {
+				// データはそのまま使用
+				regVector.add(record);
+				// 納品書番号、納品書日、消費税、〆FLGをMapにセット（後でT_指定納品書にmergeするため）
+				if (!taxMap.containsKey(slipNo) || !(Boolean)record.get(SLIP_CLOSED_INDEX)) {
+					// 納品書番号が同じデータ又は〆後データは省く
+					taxMap.put(
+						slipNo,
+						new DeliverySlip(
+							new Date(((java.util.Date)record.get(SLIP_DATE_INDEX)).getTime()),
+							record.get(SLIP_TAX_INDEX) == null ? 0 : (Integer)record.get(SLIP_TAX_INDEX)
+						)
+					);
 				}
 			}
 		}
-		if (!closedSlipRows.isEmpty()) {
-			// 〆後の納品書日の納品書は登録できないが、行そのものは納品書を付けずに登録する。
-			// 登録は止めないので、エラーではなく警告として知らせる
-			addWarning(joinRowNumbers(closedSlipRows) + "行目は納品書日が〆後のため、納品書を付けずに登録しました");
+		if (!keptClosedSlips.equals(registeredClosedSlips)) {
+			// 画面が〆済みとして送ってきた行が、DB の〆済みの行と合わない。画面を読み込んだ後に〆られた
+			// (またはほかで注文が変更された)古い画面である。このまま登録すると、〆済みの行が新しく付けた行と
+			// みなされて納品書が外れ、変更や削除もそのまま通ってしまうため、何も登録しない
+			addError(STALE_CLOSED_SLIP_ERROR);
+			return null; // 何も変えずにロールバックし、エラーを返す
 		}
-		// if(closeFlg) addError("〆後の納品書日が入力されている行があります\n納品書データは〆後の日付で登録できません");
-		//////////////////////////////////////////////////////////////////////////////////////////////////////
-		orderID = odd.orderID();
-		if (orderID != 0) {
-			// 入荷済の行を集めてから明細を入れ直し終えるまで、この注文への割り込みを防ぐ
-			lock(c, "T_在庫_親", "在庫親ID=?", orderID);
-			// 明細を入れ直す前に、どの部品が既に入荷済だったかを控えておく
-			// (入荷通知の差分判定と、入荷イベントIDの引き継ぎ用)
-			previousArrivals = findArrivals(c, orderID);
+		if (!closedSlipRows.isEmpty()) {
+			// 〆後の納品書は登録できないが、行そのものは納品書を付けずに登録する。
+			// 登録は止めないので、エラーではなく警告として知らせる
+			addWarning(
+				joinRowNumbers(closedSlipRows) + "行目は納品書日が〆後か、納品書№が〆済みのため、納品書を付けずに登録しました"
+			);
 		}
 		if (odd.orderNum1() + odd.orderNum2() == 0) {
 			// 注文期と注文番号を0に変更したということは、消去せよということ
@@ -343,8 +338,7 @@ public class OrderRegister extends ServiceFoundation {
 					}
 				}
 				// 子孫のデータ更新は、削除→追加にて
-				// T_在庫_子とT_指定納品書のinnerjoinにおいて、それぞれの〆FLGに不一致のものがあったときは
-				// 〆後に〆前の画面から登録しようとした→エラー
+				// 〆後に〆前の画面から登録しようとした場合は、納品書の判定(STALE_CLOSED_SLIP_ERROR)でエラーにしてある
 				try (PreparedStatement ps = c.prepareStatement("DELETE FROM T_在庫_子 WHERE 在庫親ID=?");) {
 					// where以降
 					ps.setInt(1, orderID); // 在庫親ID
@@ -372,7 +366,8 @@ public class OrderRegister extends ServiceFoundation {
 						ps.setInt(i++, orderID); // 親ID
 						ps.setInt(i++, k); // ID
 						ps.setInt(i++, (Integer)record.get(j++)); // 表示CD
-						ps.setInt(i++, (record.get(j) == null) ? 0 : (Integer)record.get(j));
+						int coarseCode = (record.get(j) == null) ? 0 : (Integer)record.get(j);
+						ps.setInt(i++, coarseCode);
 						j++; // 大分類CD
 						ps.setInt(i++, (record.get(j) == null) ? 0 : (Integer)record.get(j));
 						j++; // 中分類CD
@@ -423,7 +418,8 @@ public class OrderRegister extends ServiceFoundation {
 						ps.setString(i, arrivalEventId); // 入荷イベントID
 						ps.addBatch();
 
-						if (isNewArrival) {
+						// 入荷イベントID は入荷した行すべてに振るが、工場へ通知するのは対象の大分類の行だけ
+						if (isNewArrival && ArrivalNotifier.isTargetCategory(coarseCode)) {
 							String supplier = odd.accountName();
 							if (supplier == null || supplier.trim().isEmpty()) {
 								// 仕入先名は工場のモニタに表示されるため、欠けたままでは通知しない
@@ -475,10 +471,11 @@ public class OrderRegister extends ServiceFoundation {
 				logger.info("T_指定納品書は" + updateCounts.length + "件処理されました。");
 			}
 
-			// 注文書データで使用していない納品書番号は削除する
+			// 注文書データで使用していない納品書番号は削除する。
+			// 〆済みの納品書は、どの経路で参照が無くなっても消さない(〆た後の集計が変わってしまうため)
 			try (
 				PreparedStatement ps = c.prepareStatement(
-					"delete from T_指定納品書 where ID IN ("
+					"delete from T_指定納品書 where ISNULL(〆FLG, 'false')='false' AND ID IN ("
 						+ "select ID from T_指定納品書 f WHERE NOT EXISTS("
 						+ "SELECT 1 FROM T_在庫_子 c WHERE c.納品書番号=f.ID))"
 				);
@@ -532,6 +529,115 @@ public class OrderRegister extends ServiceFoundation {
 			}
 		}
 		return previousArrivals;
+	}
+
+	/**
+	 * 注文に付いている〆済みの納品書を、納品書番号ごとの行数で集める
+	 *
+	 * 画面が〆済みとして送ってきた行の数と比べ、〆の前に読み込んだ古い画面からの登録を見分けるのに使う。
+	 * 集めてから登録し終えるまでに〆られないよう、注文に付いている納品書は〆の有無によらずロックする。
+	 *
+	 * @param c Connectionオブジェクト
+	 * @param orderID 在庫親ID
+	 *
+	 * @return 納品書番号ごとの、〆済みの納品書が付いている行の数
+	 * @throws SQLException
+	 */
+	private Map<Integer, Integer> findClosedSlips(Connection c, int orderID) throws SQLException {
+		Map<Integer, Integer> closedSlips = new HashMap<Integer, Integer>();
+		try (
+			PreparedStatement ps = c.prepareStatement(
+				"SELECT c.納品書番号, s.〆FLG FROM T_在庫_子 c"
+					+ " INNER JOIN T_指定納品書 s WITH (UPDLOCK, HOLDLOCK) ON s.ID=c.納品書番号"
+					+ " WHERE c.在庫親ID=?"
+			);
+		) {
+			ps.setInt(1, orderID);
+			try (ResultSet rs = ps.executeQuery();) {
+				while (rs.next()) {
+					if (rs.getBoolean("〆FLG")) {
+						closedSlips.merge(rs.getInt("納品書番号"), 1, Integer::sum);
+					}
+				}
+			}
+		}
+		return closedSlips;
+	}
+
+	/**
+	 * 〆済みの納品書を取得する
+	 *
+	 * 判定から登録までの間に〆られないよう、納品書の行は〆の有無によらずロックする。
+	 *
+	 * @param c Connectionオブジェクト
+	 * @param slipNo 納品書番号
+	 *
+	 * @return 〆済みであれば、その納品書日と消費税。納品書が無いか〆ていなければ null
+	 * @throws SQLException
+	 */
+	private DeliverySlip findClosedSlip(Connection c, int slipNo) throws SQLException {
+		try (
+			PreparedStatement ps = c.prepareStatement(
+				"SELECT 納品書日, 消費税, 〆FLG FROM T_指定納品書 WITH (UPDLOCK, HOLDLOCK) WHERE ID=?"
+			);
+		) {
+			ps.setInt(1, slipNo);
+			try (ResultSet rs = ps.executeQuery();) {
+				if (rs.next() && rs.getBoolean("〆FLG")) {
+					return new DeliverySlip(rs.getDate("納品書日"), rs.getInt("消費税"));
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * 納品書日が〆た月に入るかを判定する
+	 *
+	 * 〆を記録する表が無いため、その月に〆済みの納品書が 1 件でもあれば〆た月とみなす。
+	 * 納品書の無い月を〆るときは印の納品書が入る(fukaisystem.application.aggregate.SetClose)ので、
+	 * 〆た月には必ず〆済みの納品書がある。
+	 * 判定から登録までの間に〆られないよう、その月の〆済みの納品書をロックする。
+	 *
+	 * @param c Connectionオブジェクト
+	 * @param slipDate 納品書日
+	 *
+	 * @return 〆た月に入れば {@code true}
+	 * @throws SQLException
+	 */
+	private boolean isClosedMonth(Connection c, java.util.Date slipDate) throws SQLException {
+		try (
+			PreparedStatement ps = c.prepareStatement(
+				"SELECT ID FROM T_指定納品書 WITH (UPDLOCK, HOLDLOCK)"
+					+ " WHERE 納品書日>=? and 納品書日<? and 〆FLG='true'"
+			);
+		) {
+			Calendar cal = Calendar.getInstance();
+			cal.setTime(slipDate);
+			cal.set(Calendar.DATE, 1); // その月の１日
+			ps.setDate(1, new Date(cal.getTimeInMillis()));
+			cal.add(Calendar.MONTH, 1); // 翌月１日
+			ps.setDate(2, new Date(cal.getTimeInMillis()));
+			boolean isClosed = false;
+			try (ResultSet rs = ps.executeQuery();) {
+				while (rs.next()) { // 該当する行をすべてロックするため最後まで読む
+					isClosed = true;
+				}
+			}
+			return isClosed;
+		}
+	}
+
+	/**
+	 * 行から納品書を外す(納品書番号・納品書日・消費税・納品書チェック)
+	 *
+	 * @param record 明細行
+	 */
+	private static void clearSlip(Vector<Object> record) {
+		record.set(SLIP_NO_INDEX, 0);
+		record.set(SLIP_DATE_INDEX, null);
+		record.set(SLIP_TAX_INDEX, 0);
+		record.set(SLIP_CHECKED_INDEX, false);
 	}
 
 	/**

@@ -14,7 +14,7 @@ import org.apache.log4j.Logger;
 /**
  * 部品入荷確認アプリ(FugaTracker)へ入荷を通知する
  *
- * 注文登録で入荷年月日が新たに入力された部品を、同じ Tomcat 上の
+ * 注文登録で入荷年月日が新たに入力された部品(対象の大分類のもの。{@link #isTargetCategory})を、同じ Tomcat 上の
  * FugaTracker の入荷通知 API へ POST する。受け取った FugaTracker が
  * WebSocket で工場モニタ(入荷表示アプリ)と部品入荷確認アプリへ配信する。
  *
@@ -53,6 +53,22 @@ public final class ArrivalNotifier {
 	private static final String RETRIABLE = "[再送可] ";
 
 	private ArrivalNotifier() {}
+
+	/**
+	 * 入荷を通知する大分類かを判定する
+	 *
+	 * 通知するのは、大分類CD が 1(材料費)・2(部品集製品)・5(外注費)の明細だけである。
+	 * FugaTracker の入荷一覧・部品表も同じ条件で在庫明細を読む
+	 * (fugasystem.repository.Arrivals#TARGET_DETAIL_CONDITION)。必ずそろえること。
+	 * ずれると、通知されなかった入荷が工場モニタの再接続や部品表の取り直しで現れる。
+	 *
+	 * @param coarseCode 大分類CD
+	 *
+	 * @return 通知する大分類であれば {@code true}
+	 */
+	public static boolean isTargetCategory(int coarseCode) {
+		return coarseCode == 1 || coarseCode == 2 || coarseCode == 5;
+	}
 
 	/**
 	 * 入荷を非同期で通知する
