@@ -32,8 +32,19 @@ public class WriteWorkDaily extends ServiceFoundation {
 		if (dto == null) {
 			return null; // cast() がクライアントに送信済み
 		}
-		List<WorkDaily> workDailies = dto.getWorkDailies();
+		// null を返すと access() がロールバックしてしまうため、必ず件数を返す
+		return Integer.valueOf(merge(c, dto.getWorkDailies()));
+	}
 
+	/**
+	 * 日次集計データを T_日次集計 に MERGE する（{@link RegisterModify} と共用）
+	 *
+	 * @param c Connectionオブジェクト（トランザクションは呼び出し元が管理する）
+	 * @param workDailies 日次集計データ
+	 * @return 処理件数
+	 * @throws SQLException 登録に失敗した場合
+	 */
+	static int merge(Connection c, List<WorkDaily> workDailies) throws SQLException {
 		LocalDateTime now = LocalDateTime.now();
 		try (
 			PreparedStatement ps = c.prepareStatement(
@@ -84,8 +95,7 @@ public class WriteWorkDaily extends ServiceFoundation {
 				ps.setObject(i++, now);
 				ps.addBatch();
 			}
-			// null を返すと access() がロールバックしてしまうため、必ず件数を返す
-			return Integer.valueOf(ps.executeBatch().length);
+			return ps.executeBatch().length;
 		}
 	}
 }

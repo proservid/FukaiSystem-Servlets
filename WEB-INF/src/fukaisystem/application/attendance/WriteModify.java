@@ -22,6 +22,7 @@ import fukaisystem.foundation.ServiceFoundation;
  * 1 行には修正後の全項目（出勤・外出・戻り・退勤・各FLG・備考）を登録する（全項目方式）。
  * 時刻の NULL は「時刻なし（クリア）」を意味し、読込時（{@link ReadRecords}）は
  * 最新の修正行で T_打刻 の値を置き換える。
+ *
  * <p>
  * 連番は {@code (SELECT COUNT(*) + 1 …)} で採番するため、数える処理と登録の間に
  * 同じ年月日・人員の登録が割り込むと連番が重複する。これを防ぐため、
@@ -37,12 +38,23 @@ public class WriteModify extends ServiceFoundation {
 		if (dto == null) {
 			return null; // cast() がクライアントに送信済み
 		}
-		Date date = new Date(dto.getDate().getTime()); // java.util.Date を java.sql.Date に変換
-		Map<Integer, List<Object>> map = dto.getMap();
+		return insert(c, dto); // null を返すと access() がロールバックする
+	}
 
-		if (date == null || map == null) {
+	/**
+	 * 打刻修正データを T_打刻修正 に登録する（{@link RegisterModify} と共用）
+	 *
+	 * @param c Connectionオブジェクト（トランザクションは呼び出し元が管理する）
+	 * @param dto 打刻修正データ
+	 * @return 修正日時。年月日または修正データがない場合は null
+	 * @throws SQLException 登録に失敗した場合
+	 */
+	protected LocalDateTime insert(Connection c, ModifiedDTO dto) throws SQLException {
+		if (dto.getDate() == null || dto.getMap() == null) {
 			return null;
 		}
+		Date date = new Date(dto.getDate().getTime()); // java.util.Date を java.sql.Date に変換
+		Map<Integer, List<Object>> map = dto.getMap();
 
 		// 連番を数えてから登録し終えるまで、同じ年月日への登録を割り込ませない
 		lock(c, "T_打刻修正", "年月日=?", date);
@@ -69,6 +81,6 @@ public class WriteModify extends ServiceFoundation {
 			ps.executeBatch();
 		}
 
-		return now; // 修正日時。null を返すと access() がロールバックしてしまう
+		return now; // 修正日時
 	}
 }
