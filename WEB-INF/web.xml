@@ -374,6 +374,14 @@
 		<url-pattern> /attendance/readRecords </url-pattern>
 	</servlet-mapping>
 	<servlet>
+		<servlet-name> attendance.readHistory </servlet-name>
+		<servlet-class> fugasystem.application.attendance.ReadHistory </servlet-class>
+	</servlet>
+	<servlet-mapping>
+		<servlet-name> attendance.readHistory </servlet-name>
+		<url-pattern> /attendance/readHistory </url-pattern>
+	</servlet-mapping>
+	<servlet>
 		<servlet-name> attendance.writeRecords </servlet-name>
 		<servlet-class> fukaisystem.application.attendance.WriteRecords </servlet-class>
 	</servlet>
