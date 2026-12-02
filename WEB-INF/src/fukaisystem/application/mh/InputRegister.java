@@ -12,7 +12,7 @@ import javax.servlet.ServletResponse;
 
 import fukaisystem.application.attendance.WorkScheduleReader;
 import fukaisystem.domain.attendance.WorkSchedule;
-import fukaisystem.dto.mh.InputDTO;
+import fukaisystem.dto.InputDTO;
 import fukaisystem.foundation.ServiceFoundation;
 
 /**
