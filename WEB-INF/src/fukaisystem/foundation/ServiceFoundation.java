@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 
 import javax.servlet.GenericServlet;
@@ -19,28 +21,46 @@ public abstract class ServiceFoundation extends GenericServlet {
 
 	protected static final Logger logger = Logger.getLogger("A1");
 	protected static final int isolationLevel = Connection.TRANSACTION_READ_COMMITTED;
-	private StringBuilder err;
-	private boolean isSent;
+
+	/*
+	 * 以下の 3 つはリクエストごとの状態である。サーブレットは単一のインスタンスを全リクエストで
+	 * 共有するため、フィールドに持つと同時に来たリクエストどうしでエラーが混ざる。
+	 * スレッドごとに持ち、service() の終わりに必ず片付ける(Tomcat はスレッドを使い回すため)。
+	 */
+
+	/** エラー(1 件でもあれば、結果の代わりに例外を返す) */
+	private final ThreadLocal<StringBuilder> err = new ThreadLocal<StringBuilder>();
+
+	/** 警告(エラーが無ければ、結果と一緒に返す) */
+	private final ThreadLocal<StringBuilder> warn = new ThreadLocal<StringBuilder>();
+
+	/** reportException で送信済みか */
+	private final ThreadLocal<Boolean> isSent = new ThreadLocal<Boolean>();
 
 	/**
 	 * すべてのサーブレットで共通となる処理の骨格
 	 */
 	@Override
 	public void service(ServletRequest request, ServletResponse response) {
-		err = new StringBuilder();
-		isSent = false;
+		err.set(new StringBuilder());
+		warn.set(new StringBuilder());
+		isSent.set(Boolean.FALSE);
 		try {
 
 			ObjectInputStream in = new ObjectInputStream(request.getInputStream());
 			Object obj = in.readObject();
 			in.close();
 			Object result = core(response, obj);
-			if (!isSent) { // reportException で送信済みの場合は isSent が true
+			if (!isSent.get()) { // reportException で送信済みの場合は isSent が true
 				send(response, result);
 			}
 
 		} catch (Exception e) {
 			handleException(e);
+		} finally {
+			err.remove();
+			warn.remove();
+			isSent.remove();
 		}
 	}
 
@@ -88,7 +108,7 @@ public abstract class ServiceFoundation extends GenericServlet {
 			}
 			c.commit();
 			return result;
-		} catch (SQLException e) {
+		} catch (Exception e) { // SQLException 以外（NullPointerException 等）でも必ず巻き戻す
 			c.rollback();
 			throw e; // core で処理
 		}
@@ -110,8 +130,47 @@ public abstract class ServiceFoundation extends GenericServlet {
 	}
 
 	/**
+	 * 更新対象の行に更新ロックを掛ける
+	 *
+	 * <p>
+	 * {@code UPDLOCK} で更新ロックを、{@code HOLDLOCK} で該当行がない場合の範囲ロックを取り、
+	 * トランザクションが終わるまで保持する。読み取りから更新までの間に別のトランザクションが
+	 * 割り込むのを防ぐため、読み取り・更新・削除を行う前に呼び出す。
+	 * 更新ロックは互いに非互換のため、後から来たトランザクションは待たされる。
+	 *
+	 * <p>
+	 * 明細は必ず親を経由してしか操作されないため、親子にまたがる更新では親の行だけをロックすればよい。
+	 * それ以外の理由で複数の行をロックする場合は、デッドロックを避けるため必ず親テーブルから順に呼び出すこと。
+	 *
+	 * <p>
+	 * テーブル名・列名はプレースホルダで指定できないため文字列連結で組み立てる。
+	 * いずれも呼び出し元が定数で与えるものに限り、入力値を渡してはならない。
+	 *
+	 * @param c Connectionオブジェクト
+	 * @param table ロック対象のテーブル名
+	 * @param condition ロック対象を絞り込む条件（WHERE 以降。プレースホルダを含んでよい）
+	 * @param keys condition のプレースホルダに設定する値
+	 *
+	 * @throws SQLException
+	 */
+	protected void lock(Connection c, String table, String condition, Object... keys) throws SQLException {
+		try (
+			PreparedStatement ps = c.prepareStatement(
+				"SELECT 1 FROM " + table + " WITH (UPDLOCK, HOLDLOCK) WHERE " + condition
+			);
+		) {
+			for (int i = 0; i < keys.length; i++) {
+				ps.setObject(i + 1, keys[i]);
+			}
+			try (ResultSet rs = ps.executeQuery();) {
+				rs.next(); // ロックの取得が目的のため結果は使用しない
+			}
+		}
+	}
+
+	/**
 	 * コネクションを取得する
-	 * 
+	 *
 	 * @return Connectionオブジェクト
 	 */
 	protected Connection getConnection() {
@@ -132,15 +191,19 @@ public abstract class ServiceFoundation extends GenericServlet {
 	@SuppressWarnings("unchecked")
 	public <T> T cast(ServletResponse response, Object obj, Class<T> clazz) throws IOException {
 		if (clazz.isInstance(obj)) {
-			return (T) obj;
+			return (T)obj;
 		}
-		send(response, new Exception(String.format("[%s] DTO が %s 型ではありません\n", getClass().getName(), clazz.getSimpleName())));
+		send(
+			response,
+			new Exception(String.format("[%s] DTO が %s 型ではありません\n", getClass().getName(), clazz.getSimpleName()))
+		);
 		return null;
 	}
 
 	/**
-	 * クライアントにオブジェクトとエラーを送信する
-	 * エラーは getErrors() の内容が送信される（指定不可）
+	 * クライアントにオブジェクトとメッセージを送信する
+	 * エラーがあれば、オブジェクトの代わりに例外を送り、メッセージには getErrors() の内容を入れる（指定不可）
+	 * エラーが無ければオブジェクトをそのまま送り、メッセージには getWarnings() の内容（警告。無ければ空）を入れる
 	 * 
 	 * @param response ServletResponseオブジェクト
 	 * @param obj 送信するオブジェクト
@@ -150,10 +213,12 @@ public abstract class ServiceFoundation extends GenericServlet {
 	protected void send(ServletResponse response, Object obj) throws IOException {
 		String message;
 		if (obj instanceof Exception) {
-			message = ((Exception) obj).getMessage(); // extendedMessage はシリアル化できないので
+			message = ((Exception)obj).getMessage(); // extendedMessage はシリアル化できないので
 		} else {
 			message = getErrors();
-			if (!message.isEmpty()) {
+			if (message.isEmpty()) {
+				message = getWarnings();
+			} else {
 				obj = new Exception();
 			}
 		}
@@ -175,7 +240,7 @@ public abstract class ServiceFoundation extends GenericServlet {
 	 */
 	protected void reportException(ServletResponse response, Exception e) throws IOException {
 		send(response, e);
-		isSent = true;
+		isSent.set(Boolean.TRUE);
 	}
 
 	/**
@@ -193,7 +258,7 @@ public abstract class ServiceFoundation extends GenericServlet {
 	 * @param e 追加するエラー
 	 */
 	protected void addError(String e) {
-		err.append(e + " ");
+		err.get().append(e + " ");
 		logger.error(e + " ");
 	}
 
@@ -203,6 +268,32 @@ public abstract class ServiceFoundation extends GenericServlet {
 	 * @return 発生したすべてのエラーの文字列
 	 */
 	protected String getErrors() {
-		return err.toString();
+		return err.get().toString();
+	}
+
+	/**
+	 * 警告を追加する
+	 * 
+	 * 警告は処理を止めず、結果も例外に変えない。エラーが無ければ、結果と一緒にクライアントへ返す。
+	 * 処理は成功したが、一部を受け付けなかったことなどを知らせるために使う。
+	 * 
+	 * @param w 追加する警告
+	 */
+	protected void addWarning(String w) {
+		StringBuilder warnings = warn.get();
+		if (warnings.length() > 0) {
+			warnings.append('\n');
+		}
+		warnings.append(w);
+		logger.warn(w);
+	}
+
+	/**
+	 * それまでに追加したすべての警告を、警告ごとに改行コードで区切られた文字列で取得する
+	 * 
+	 * @return 追加したすべての警告の文字列。無ければ空文字
+	 */
+	protected String getWarnings() {
+		return warn.get().toString();
 	}
 }

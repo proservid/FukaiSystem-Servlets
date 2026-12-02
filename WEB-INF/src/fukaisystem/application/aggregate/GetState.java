@@ -25,12 +25,12 @@ public class GetState extends ServiceFoundation {
 		Date to = new Date(target.getTimeInMillis());
 		target.add(Calendar.DATE, -1);
 
+		// 在庫明細とは結合しない。納品書の無い月を〆たときの印の指定納品書(SetClose)は
+		// 注文明細から参照されないため、結合すると、その月が〆られていないように見える
 		try (
 			PreparedStatement ps = c.prepareStatement(
-				"SELECT 〆FLG from T_在庫_子 c"
-					+ " INNER JOIN T_指定納品書 s"
-					+ " ON c.納品書番号 = s.ID"
-					+ " AND 納品書日>=? and 納品書日<?"
+				"SELECT 〆FLG FROM T_指定納品書"
+					+ " WHERE 納品書日>=? and 納品書日<?"
 			);
 		) {
 			ps.setDate(1, from);
