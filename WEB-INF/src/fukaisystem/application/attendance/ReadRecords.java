@@ -43,20 +43,15 @@ public class ReadRecords extends ServiceFoundation {
 			ResultSet rs = ps.executeQuery();
 			while (rs.next()) {
 				registerDate = rs.getObject("登録日時", LocalDateTime.class);
-				TimeRecord.Builder builder = TimeRecord.builder()
-					.employeeNo(rs.getInt("人員CD"))
-					.timeCardNo(rs.getInt("カード番号"))
-					.clockIn(rs.getObject("出勤時刻", LocalTime.class))
-					.goOut(rs.getObject("外出時刻", LocalTime.class))
-					.returnIn(rs.getObject("戻り時刻", LocalTime.class))
-					.clockOut(rs.getObject("退勤時刻", LocalTime.class))
-					.note(rs.getString("備考"));
-				builders.put(rs.getInt("人員CD"), builder);
+				builders.put(rs.getInt("人員CD"), fromRecord(rs));
 			}
 		}
+		// T_打刻修正 の 1 行は修正後の全項目の状態を表す（全項目方式）。
+		// 修正ID の昇順に読み、各行の全項目で上書きすることで最新の修正行が残る。
+		// 時刻の NULL は「未修正」ではなく「時刻なし（クリア）」を意味する。
 		try (
 			PreparedStatement ps = c.prepareStatement(
-				"SELECT * FROM T_打刻修正 WHERE 年月日=? AND 削除日時 IS NULL"
+				"SELECT * FROM T_打刻修正 WHERE 年月日=? AND 削除日時 IS NULL ORDER BY 人員CD, 修正ID"
 			);
 		) {
 			ps.setObject(1, date);
@@ -69,46 +64,7 @@ public class ReadRecords extends ServiceFoundation {
 					builder = TimeRecord.builder().employeeNo(memberCD);
 					builders.put(memberCD, builder);
 				}
-				LocalTime clockIn = rs.getObject("出勤時刻", LocalTime.class);
-				if (clockIn != null) {
-					builder.clockIn(clockIn);
-				}
-				LocalTime goOut = rs.getObject("外出時刻", LocalTime.class);
-				if (goOut != null) {
-					builder.goOut(goOut);
-				}
-				LocalTime returnIn = rs.getObject("戻り時刻", LocalTime.class);
-				if (returnIn != null) {
-					builder.returnIn(returnIn);
-				}
-				LocalTime clockOut = rs.getObject("退勤時刻", LocalTime.class);
-				if (clockOut != null) {
-					builder.clockOut(clockOut);
-				}
-				boolean businessTrip = rs.getBoolean("出張FLG");
-				if (!rs.wasNull()) {
-					builder.businessTrip(businessTrip);
-				}
-				boolean amPaidHoliday = rs.getBoolean("前休FLG");
-				if (!rs.wasNull()) {
-					builder.amPaidHoliday(amPaidHoliday);
-				}
-				boolean pmPaidHoliday = rs.getBoolean("後休FLG");
-				if (!rs.wasNull()) {
-					builder.pmPaidHoliday(pmPaidHoliday);
-				}
-				boolean paidHoliday = rs.getBoolean("有給FLG");
-				if (!rs.wasNull()) {
-					builder.paidHoliday(paidHoliday);
-				}
-				boolean compDay = rs.getBoolean("代休FLG");
-				if (!rs.wasNull()) {
-					builder.compDay(compDay);
-				}
-				String note = rs.getString("備考");
-				if (note != null) {
-					builder.note(note);
-				}
+				applyModify(builder, rs);
 			}
 		}
 		List<TimeRecord> records = new ArrayList<>();
@@ -135,5 +91,48 @@ public class ReadRecords extends ServiceFoundation {
 			.holiday(isHoliday)
 			.registerDate(registerDate)
 			.build();
+	}
+
+	/**
+	 * T_打刻 の現在行から打刻データのビルダーを作成する
+	 *
+	 * @param rs T_打刻 の検索結果（現在行を読む）
+	 * @return 打刻・カード番号・備考を設定したビルダー
+	 * @throws SQLException 列の読み取りに失敗した場合
+	 */
+	static TimeRecord.Builder fromRecord(ResultSet rs) throws SQLException {
+		return TimeRecord.builder()
+			.employeeNo(rs.getInt("人員CD"))
+			.timeCardNo(rs.getInt("カード番号"))
+			.clockIn(rs.getObject("出勤時刻", LocalTime.class))
+			.goOut(rs.getObject("外出時刻", LocalTime.class))
+			.returnIn(rs.getObject("戻り時刻", LocalTime.class))
+			.clockOut(rs.getObject("退勤時刻", LocalTime.class))
+			.note(rs.getString("備考"));
+	}
+
+	/**
+	 * T_打刻修正 の現在行をビルダーに適用する
+	 *
+	 * <p>
+	 * 全項目方式のため、時刻・各FLG・備考をすべて修正行の値で置き換える
+	 * （時刻の NULL は「時刻なし」として設定する）。カード番号は修正対象外のため変更しない。
+	 *
+	 * @param builder 適用先のビルダー
+	 * @param rs T_打刻修正 の検索結果（現在行を読む）
+	 * @throws SQLException 列の読み取りに失敗した場合
+	 */
+	static void applyModify(TimeRecord.Builder builder, ResultSet rs) throws SQLException {
+		builder
+			.clockIn(rs.getObject("出勤時刻", LocalTime.class))
+			.goOut(rs.getObject("外出時刻", LocalTime.class))
+			.returnIn(rs.getObject("戻り時刻", LocalTime.class))
+			.clockOut(rs.getObject("退勤時刻", LocalTime.class))
+			.businessTrip(rs.getBoolean("出張FLG"))
+			.amPaidHoliday(rs.getBoolean("前休FLG"))
+			.pmPaidHoliday(rs.getBoolean("後休FLG"))
+			.paidHoliday(rs.getBoolean("有給FLG"))
+			.compDay(rs.getBoolean("代休FLG"))
+			.note(rs.getString("備考"));
 	}
 }
