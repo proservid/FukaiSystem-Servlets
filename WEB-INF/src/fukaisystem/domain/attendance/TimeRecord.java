@@ -39,8 +39,11 @@ public final class TimeRecord implements Serializable {
     /** 退勤時刻（CSVカラム7：空欄は null） */
     private final LocalTime clockOut;
 
-    /** 出張FLG */
-    private final boolean isBusinessTrip;
+    /** 早出FLG（始業前の勤務を早出開始から早出として認める） */
+    private final boolean isEarlyWork;
+
+    /** 分刻FLG（定時後休憩を控除せず、残業を終業から1分単位で数える） */
+    private final boolean isMinuteOvertime;
 
     /** 有給FLG */
     private final boolean isCompDay;
@@ -65,7 +68,8 @@ public final class TimeRecord implements Serializable {
         this.goOut           = b.goOut;
         this.returnIn        = b.returnIn;
         this.clockOut        = b.clockOut;
-        this.isBusinessTrip  = b.isBusinessTrip;
+        this.isEarlyWork     = b.isEarlyWork;
+        this.isMinuteOvertime = b.isMinuteOvertime;
         this.isPaidHoliday   = b.isPaidHoliday;
         this.isCompDay       = b.isCompDay;
         this.isAmPaidHoliday = b.isAmPaidHoliday;
@@ -82,7 +86,8 @@ public final class TimeRecord implements Serializable {
     public LocalTime getGoOut()        { return goOut;           }
     public LocalTime getReturnIn()     { return returnIn;        }
     public LocalTime getClockOut()     { return clockOut;        }
-    public boolean   isBusinessTrip()  { return isBusinessTrip;  }
+    public boolean   isEarlyWork()     { return isEarlyWork;     }
+    public boolean   isMinuteOvertime() { return isMinuteOvertime; }
     public boolean   isCompDay()       { return isCompDay;       }
     public boolean   isPaidHoliday()   { return isPaidHoliday;   }
     public boolean   isAmPaidHoliday() { return isAmPaidHoliday; }
@@ -108,7 +113,8 @@ public final class TimeRecord implements Serializable {
         private LocalTime goOut;
         private LocalTime returnIn;
         private LocalTime clockOut;
-        private boolean   isBusinessTrip;
+        private boolean   isEarlyWork;
+        private boolean   isMinuteOvertime;
         private boolean   isCompDay;
         private boolean   isPaidHoliday;
         private boolean   isAmPaidHoliday;
@@ -124,7 +130,8 @@ public final class TimeRecord implements Serializable {
         public Builder goOut(LocalTime v)       { this.goOut           = v; return this; }
         public Builder returnIn(LocalTime v)    { this.returnIn        = v; return this; }
         public Builder clockOut(LocalTime v)    { this.clockOut        = v; return this; }
-        public Builder businessTrip(boolean v)  { this.isBusinessTrip  = v; return this; }
+        public Builder earlyWork(boolean v)     { this.isEarlyWork     = v; return this; }
+        public Builder minuteOvertime(boolean v) { this.isMinuteOvertime = v; return this; }
         public Builder compDay(boolean v)       { this.isCompDay       = v; return this; }
         public Builder paidHoliday(boolean v)   { this.isPaidHoliday   = v; return this; }
         public Builder amPaidHoliday(boolean v) { this.isAmPaidHoliday = v; return this; }

@@ -49,7 +49,7 @@ public class WriteWorkDaily extends ServiceFoundation {
 		try (
 			PreparedStatement ps = c.prepareStatement(
 				"MERGE INTO T_日次集計 WITH (HOLDLOCK) AS d"
-					+ " USING (SELECT ? AS date, ? AS cd, ? AS total, ? AS scheduled, ? AS earlyWork, ? AS overTime, ? AS night, ? AS lateEarly, ? AS holiday, ? AS sunday, ? AS trip, ? AS absence, ? AS amPaid, ? AS pmPaid, ? AS paid, ? AS comp, ? AS now) AS w"
+					+ " USING (SELECT ? AS date, ? AS cd, ? AS total, ? AS scheduled, ? AS earlyWork, ? AS overTime, ? AS night, ? AS lateEarly, ? AS holiday, ? AS sunday, ? AS earlyFlag, ? AS minuteFlag, ? AS absence, ? AS amPaid, ? AS pmPaid, ? AS paid, ? AS comp, ? AS now) AS w"
 					+ "  ON d.年月日=w.date AND d.人員CD=w.cd"
 					+ " WHEN MATCHED THEN"
 					+ "  UPDATE SET"
@@ -61,7 +61,8 @@ public class WriteWorkDaily extends ServiceFoundation {
 					+ "   d.遅刻早退 = w.lateEarly,"
 					+ "   d.土休FLG = w.holiday,"
 					+ "   d.日曜FLG = w.sunday,"
-					+ "   d.出張FLG = w.trip,"
+					+ "   d.早出FLG = w.earlyFlag,"
+					+ "   d.分刻FLG = w.minuteFlag,"
 					+ "   d.欠勤FLG = w.absence,"
 					+ "   d.前休FLG = w.amPaid,"
 					+ "   d.後休FLG = w.pmPaid,"
@@ -70,8 +71,8 @@ public class WriteWorkDaily extends ServiceFoundation {
 					+ "   d.集計日時 = w.now"
 					+ " WHEN NOT MATCHED THEN"
 					// 所定内・早出の追加で列の並びに依存しないよう、INSERT は列名を明記する
-					+ " INSERT(年月日, 人員CD, 実労働時間, 所定内, 早出, 時間外労働, 深夜労働, 遅刻早退, 土休FLG, 日曜FLG, 出張FLG, 欠勤FLG, 前休FLG, 後休FLG, 有給FLG, 代休FLG, 集計日時)"
-					+ " VALUES(w.date, w.cd, w.total, w.scheduled, w.earlyWork, w.overTime, w.night, w.lateEarly, w.holiday, w.sunday, w.trip, w.absence, w.amPaid, w.pmPaid, w.paid, w.comp, w.now);"
+					+ " INSERT(年月日, 人員CD, 実労働時間, 所定内, 早出, 時間外労働, 深夜労働, 遅刻早退, 土休FLG, 日曜FLG, 早出FLG, 分刻FLG, 欠勤FLG, 前休FLG, 後休FLG, 有給FLG, 代休FLG, 集計日時)"
+					+ " VALUES(w.date, w.cd, w.total, w.scheduled, w.earlyWork, w.overTime, w.night, w.lateEarly, w.holiday, w.sunday, w.earlyFlag, w.minuteFlag, w.absence, w.amPaid, w.pmPaid, w.paid, w.comp, w.now);"
 			);
 		) {
 			for (WorkDaily wd : workDailies) {
@@ -86,7 +87,8 @@ public class WriteWorkDaily extends ServiceFoundation {
 				ps.setInt(i++, wd.getLateEarlyMinutes());
 				ps.setBoolean(i++, wd.isHoliday());
 				ps.setBoolean(i++, wd.isSunday());
-				ps.setBoolean(i++, wd.isBusinessTrip());
+				ps.setBoolean(i++, wd.isEarlyWork());
+				ps.setBoolean(i++, wd.isMinuteOvertime());
 				ps.setBoolean(i++, wd.isAbsence());
 				ps.setBoolean(i++, wd.isAmPaidHoliday());
 				ps.setBoolean(i++, wd.isPmPaidHoliday());

@@ -29,25 +29,25 @@ import java.util.List;
  *
  *   <dt>実労働時間</dt>
  *   <dd>退勤 − 出勤 から以下を自動控除した時間。
- *       ① 始業前（08:20より前。出張のみ早出として 05:50 まで認める）、② 外出打刻区間、
- *       ③ 昼休み（12:00〜12:45。出張は1時間として 12:00〜13:00）、④ 定時後休憩（17:00〜17:15）。
- *       出張の場合は定時後休憩なしとみなし、④は控除しない。</dd>
+ *       ① 始業前（08:20より前。早出FLGの日は 05:50 まで認める）、② 外出打刻区間、
+ *       ③ 昼休み（12:00〜12:45）、④ 定時後休憩（17:00〜17:15）。
+ *       分刻FLGの日は定時後休憩なしとみなし、④は控除しない。</dd>
  *
  *   <dt>早出</dt>
  *   <dd>始業（08:20）より前の実労働時間を 30分単位（端数切り捨て）で算出。
- *       出張のみが対象で、認めるのは 05:50 以降の最大2時間30分まで
+ *       早出FLGの日のみが対象で、認めるのは 05:50 以降の最大2時間30分まで
  *       （例: 07:48 出勤なら生32分 → 30分。05:50 より前の勤務は実労働にも含めない）。
- *       出張以外は始業前を切り捨てるため常に 0。</dd>
+ *       早出FLGがなければ始業前を切り捨てるため常に 0。</dd>
  *
  *   <dt>時間外労働</dt>
  *   <dd>17:15 以降の実労働時間を 30分単位（端数切り捨て）で算出。
- *       出張の場合は定時後休憩がないため 17:00 以降を対象とし、切り捨てを行わず1分単位で算出する。
+ *       分刻FLGの日は定時後休憩がないため 17:00 以降を対象とし、切り捨てを行わず1分単位で算出する。
  *       36協定の月間・年間監視にもこの値を使用する。</dd>
  *
  *   <dt>遅刻早退累計</dt>
  *   <dd>遅刻時間（始業基準より後に出勤した分）と
  *       早退時間（終業基準より前に退勤した分）の合計（分）。
- *       基準は通常 08:20〜17:00。午前半休は午後始業（12:45。出張は 13:00）〜17:00、
+ *       基準は通常 08:20〜17:00。午前半休は午後始業（12:45）〜17:00、
  *       午後半休は 08:20〜午前終業（12:00）とし、半休で免除された半日分は累計に加えない。</dd>
  *
  *   <dt>半休（午前・午後）</dt>
@@ -66,6 +66,10 @@ import java.util.List;
  *
  *   <dt>日付またぎ</dt>
  *   <dd>退勤 &lt; 出勤 の場合、退勤を翌日時刻（+1440分）として扱う。</dd>
+ *
+ *   <dt>早出FLG・分刻FLGの日の未打刻</dt>
+ *   <dd>早出FLGまたは分刻FLGがあるのに出勤・退勤とも未打刻の場合は、
+ *       欠勤にせず入力漏れとしてエラーにする（休日・日曜でもスキップしない）。</dd>
  * </dl>
  *
  * <h2>使用例</h2>
@@ -117,9 +121,9 @@ public class DailyAggregator {
      * <p>以下の順で処理する。
      * <ol>
      *   <li>外出打刻による区間分割</li>
-     *   <li>始業前（08:20より前。出張は早出として認める 05:50 より前）の切り捨て</li>
-     *   <li>昼休み（12:00〜12:45。出張は 12:00〜13:00）の自動控除</li>
-     *   <li>定時後休憩（17:00〜17:15）の自動控除（出張の場合は控除しない）</li>
+     *   <li>始業前（08:20より前。早出FLGの日は早出として認める 05:50 より前）の切り捨て</li>
+     *   <li>昼休み（12:00〜12:45）の自動控除</li>
+     *   <li>定時後休憩（17:00〜17:15）の自動控除（分刻FLGの日は控除しない）</li>
      *   <li>実労働時間・早出・時間外・深夜・休日・遅刻早退累計の算出</li>
      * </ol>
      *
@@ -129,8 +133,9 @@ public class DailyAggregator {
      * @param record    打刻データ（null 不可）
      * @return 集計結果（null を返さない）
      * @throws IllegalArgumentException record が null の場合
-     * @throws AggregationException     出勤・退勤の片方が未打刻、外出・戻りの片方が未打刻、
-     *                                  打刻の時刻順序が不正、または実労働が上限を超えた場合
+     * @throws AggregationException     出勤・退勤の片方が未打刻、早出・分刻FLGがあるのに両方未打刻、
+     *                                  外出・戻りの片方が未打刻、打刻の時刻順序が不正、
+     *                                  または実労働が上限を超えた場合
      */
     public WorkDaily aggregate(LocalDate date, boolean isHoliday, boolean isSunday, TimeRecord record) {
         if (record == null) throw new IllegalArgumentException("record は null にできません");
@@ -148,15 +153,15 @@ public class DailyAggregator {
             return builder.isPaidHoliday(true).build();
         }
         // 欠勤
-        if (record.getClockIn() == null && record.getClockOut() == null && !record.isBusinessTrip()) {
+        if (record.getClockIn() == null && record.getClockOut() == null && !requiresPunch(record)) {
             return builder.isAbsence(true).build();
         }
 
         // 出勤・退勤のどちらかが未打刻 → 不完全データ
         if (record.getClockIn() == null || record.getClockOut() == null) {
-            // 出張は打刻がなくても欠勤にしないため、未打刻は入力漏れとして通知する
-            String reason = record.isBusinessTrip()
-                ? "出張ですが出勤・退勤が未打刻です: "
+            // 早出・分刻FLGの日は打刻がなくても欠勤にしないため、未打刻は入力漏れとして通知する
+            String reason = requiresPunch(record)
+                ? "早出・分刻ですが出勤・退勤が未打刻です: "
                 : "出勤・退勤のどちらか一方が未打刻です: ";
             throw new AggregationException(
                 AggregationError.Type.MISSING_PUNCH,
@@ -181,25 +186,22 @@ public class DailyAggregator {
 
         // ---- 2. 始業前（08:20より前）の切り捨て ----
         //         早出を認めないため、始業より前の勤務は実労働に含めない。
-        //         ただし出張は 05:50〜08:20 を早出として認めるため、05:50 を境界にする。
+        //         ただし早出FLGの日は 05:50〜08:20 を早出として認めるため、05:50 を境界にする。
         //         日付またぎの勤務は翌日側の時刻（+1440分）で表すため、この控除の対象外となる。
-        int beforeWorkEnd = record.isBusinessTrip()
+        int beforeWorkEnd = record.isEarlyWork()
             ? schedule.getEarlyWorkStartMinutes()
             : schedule.getStartMinutes();
         intervals = WorkIntervals.deductPeriod(intervals, 0, beforeWorkEnd);
 
-        // ---- 3. 昼休み自動控除（12:00〜12:45。出張は1時間として 12:00〜13:00。
-        //         日付またぎで翌昼を通過する場合は翌日分も控除） ----
+        // ---- 3. 昼休み自動控除（12:00〜12:45。日付またぎで翌昼を通過する場合は翌日分も控除） ----
         int lunchStart = schedule.getBreakStartMinutes();
-        int lunchEnd = record.isBusinessTrip()
-            ? schedule.getBusinessTripBreakEndMinutes()
-            : schedule.getBreakEndMinutes();
+        int lunchEnd = schedule.getBreakEndMinutes();
         intervals = WorkIntervals.deductPeriod(intervals, lunchStart, lunchEnd);
         intervals = WorkIntervals.deductPeriod(intervals,
             lunchStart + WorkIntervals.MINUTES_PER_DAY, lunchEnd + WorkIntervals.MINUTES_PER_DAY);
 
-        // ---- 4. 定時後休憩自動控除（17:00〜17:15。同上、翌日分も控除。出張は休憩なしのため控除しない） ----
-        if (!record.isBusinessTrip()) {
+        // ---- 4. 定時後休憩自動控除（17:00〜17:15。同上、翌日分も控除。分刻FLGの日は休憩なしのため控除しない） ----
+        if (!record.isMinuteOvertime()) {
             int restStart = schedule.getEndMinutes();
             int restEnd   = schedule.getOvertimeStartMinutes();
             intervals = WorkIntervals.deductPeriod(intervals, restStart, restEnd);
@@ -219,10 +221,10 @@ public class DailyAggregator {
                 "実労働時間が上限（" + schedule.getMaxWorkMinutes() + "分）を超えています: " + totalMinutes + "分");
         }
 
-        int earlyWorkMinutes  = calcEarlyWorkMinutes(intervals, record.isBusinessTrip());
-        int overtimeMinutes   = calcOvertimeMinutes(intervals, record.isBusinessTrip());
-        int lateNightMinutes  = calcLateNightMinutes(intervals, record.isBusinessTrip());
-        int scheduledMinutes  = calcScheduledMinutes(intervals, record.isBusinessTrip());
+        int earlyWorkMinutes  = calcEarlyWorkMinutes(intervals, record.isEarlyWork());
+        int overtimeMinutes   = calcOvertimeMinutes(intervals, record.isMinuteOvertime());
+        int lateNightMinutes  = calcLateNightMinutes(intervals, record.isMinuteOvertime());
+        int scheduledMinutes  = calcScheduledMinutes(intervals, record.isMinuteOvertime());
         int lateEarlyMinutes  = calcLateEarlyMinutes(record);
 
         return builder
@@ -233,7 +235,8 @@ public class DailyAggregator {
                 .lateNightMinutes(lateNightMinutes)
                 .isHoliday(isHoliday)
                 .isSunday(isSunday)
-                .isBusinessTrip(record.isBusinessTrip())
+                .isEarlyWork(record.isEarlyWork())
+                .isMinuteOvertime(record.isMinuteOvertime())
                 .isLateEarly(lateEarlyMinutes > 0)
                 .lateEarlyMinutes(lateEarlyMinutes)
                 .isAmPaidHoliday(record.isAmPaidHoliday())
@@ -269,7 +272,7 @@ public class DailyAggregator {
      *
      * <p>遅刻時間（始業基準より後に出勤した分）と
      * 早退時間（終業基準より前に退勤した分）の合計を返す。
-     * 始業基準は通常 08:20、午前半休の場合は午後始業（＝昼休み終了。通常 12:45、出張は 13:00）。
+     * 始業基準は通常 08:20、午前半休の場合は午後始業（＝昼休み終了。12:45）。
      * 終業基準は通常 17:00、午後半休の場合は午前終業（12:00 ＝ 昼休み開始）。
      * 半休で免除された半日分は累計に加えない。
      *
@@ -284,13 +287,9 @@ public class DailyAggregator {
         int clockOutMin = WorkIntervals.toMinutes(record.getClockOut());
         // 日付またぎは退勤を翌日時刻に補正してから早退時間を計算する
         if (clockOutMin < clockInMin) clockOutMin += WorkIntervals.MINUTES_PER_DAY;
-        // 午前半休は午後始業（＝昼休み終了。通常 12:45、出張は 13:00）、
-        // 午後半休は午前終業（12:00）を基準にする
-        int lunchEnd = record.isBusinessTrip()
-            ? schedule.getBusinessTripBreakEndMinutes()
-            : schedule.getBreakEndMinutes();
-        int startMin = record.isAmPaidHoliday() ? lunchEnd                          : schedule.getStartMinutes();
-        int endMin   = record.isPmPaidHoliday() ? schedule.getBreakStartMinutes()   : schedule.getEndMinutes();
+        // 午前半休は午後始業（＝昼休み終了）、午後半休は午前終業（＝昼休み開始）を基準にする
+        int startMin = record.isAmPaidHoliday() ? schedule.getBreakEndMinutes()   : schedule.getStartMinutes();
+        int endMin   = record.isPmPaidHoliday() ? schedule.getBreakStartMinutes() : schedule.getEndMinutes();
         int lateMinutes  = Math.max(0, clockInMin - startMin);
         int earlyMinutes = Math.max(0, endMin - clockOutMin);
         return lateMinutes + earlyMinutes;
@@ -316,13 +315,13 @@ public class DailyAggregator {
             try {
                 // 休日・日曜で打刻がないレコードは欠勤ではないためスキップする
                 // （休日・日曜に有給は存在しないため、有給を考慮する必要はない）。
-                // ただし出張FLGが立っている場合は打刻の入力漏れとみなし、
+                // ただし早出FLG・分刻FLGが立っている場合は打刻の入力漏れとみなし、
                 // スキップせず MISSING_PUNCH エラーとして通知する。
                 if (
                     (isHoliday || isSunday)
                         && record.getClockIn() == null
                         && record.getClockOut() == null
-                        && !record.isBusinessTrip()
+                        && !requiresPunch(record)
                 ) {
                     continue;
                 }
@@ -342,6 +341,19 @@ public class DailyAggregator {
     // =========================================================================
     // 内部ロジック
     // =========================================================================
+
+    /**
+     * 打刻が必須の日かどうかを調べる。
+     *
+     * <p>早出FLG・分刻FLGは勤務した日の計算方法を指定するフラグのため、
+     * どちらかが立っているのに出勤・退勤とも未打刻なら欠勤ではなく入力漏れとみなす。
+     *
+     * @param record 打刻データ
+     * @return 早出FLGまたは分刻FLGが立っている場合は true
+     */
+    private static boolean requiresPunch(TimeRecord record) {
+        return record.isEarlyWork() || record.isMinuteOvertime();
+    }
 
     /**
      * 打刻データから外出控除済みの労働区間リストを構築する。
@@ -409,7 +421,7 @@ public class DailyAggregator {
     /**
      * 早出（分）を算出する。
      *
-     * <p>早出は出張のみが対象で、始業（既定 08:20）より前の実労働のうち
+     * <p>早出は早出FLGの日のみが対象で、始業（既定 08:20）より前の実労働のうち
      * 早出開始（既定 05:50）以降と重なる時間を早出単位（既定30分）で
      * 切り捨てて算出する。既定では対象帯域が 2時間30分のため、結果は最大 150分になる。
      *
@@ -417,13 +429,13 @@ public class DailyAggregator {
      * （{@link #aggregate} の始業前切り捨てで除去済みのため、ここでは下限を設ける必要はないが、
      * 帯域の定義を明示するため重なりで算出する）。
      *
-     * @param intervals      控除済みの労働区間リスト
-     * @param isBusinessTrip 出張FLG
-     * @return 早出（分）。出張以外は常に 0。
+     * @param intervals   控除済みの労働区間リスト
+     * @param isEarlyWork 早出FLG
+     * @return 早出（分）。早出FLGがなければ常に 0。
      */
-    private int calcEarlyWorkMinutes(List<int[]> intervals, boolean isBusinessTrip) {
-        // 出張以外は始業前を切り捨てているため早出は発生しない
-        if (!isBusinessTrip) return 0;
+    private int calcEarlyWorkMinutes(List<int[]> intervals, boolean isEarlyWork) {
+        // 早出FLGがなければ始業前を切り捨てているため早出は発生しない
+        if (!isEarlyWork) return 0;
         int raw = 0;
         for (int[] iv : intervals) {
             raw += WorkIntervals.overlap(iv[0], iv[1],
@@ -441,17 +453,17 @@ public class DailyAggregator {
      * 定時後休憩（17:00〜17:15）は {@link WorkIntervals#deductPeriod} で事前に除去済みのため、
      * 残業開始以降のみを対象とすれば良い。
      *
-     * <p>出張の場合は定時後休憩がないため終業（既定 17:00）以降を対象とし、
+     * <p>分刻FLGの日は定時後休憩がないため終業（既定 17:00）以降を対象とし、
      * 切り捨てを行わず1分単位で算出する。
      *
-     * @param intervals      控除済みの労働区間リスト
-     * @param isBusinessTrip 出張FLG
-     * @return 時間外労働（分）。出張以外は残業単位に切り捨てた値。
+     * @param intervals        控除済みの労働区間リスト
+     * @param isMinuteOvertime 分刻FLG
+     * @return 時間外労働（分）。分刻FLGがなければ残業単位に切り捨てた値。
      */
-    private int calcOvertimeMinutes(List<int[]> intervals, boolean isBusinessTrip) {
-        int raw = calcRawOvertimeMinutes(intervals, isBusinessTrip);
-        // 出張は切り捨てを行わない
-        if (isBusinessTrip) return raw;
+    private int calcOvertimeMinutes(List<int[]> intervals, boolean isMinuteOvertime) {
+        int raw = calcRawOvertimeMinutes(intervals, isMinuteOvertime);
+        // 分刻FLGの日は切り捨てを行わない
+        if (isMinuteOvertime) return raw;
         int unit = schedule.getOvertimeUnitMinutes();
         return (raw / unit) * unit;
     }
@@ -459,15 +471,15 @@ public class DailyAggregator {
     /**
      * 切り捨て前の時間外労働（分）を算出する。
      *
-     * <p>出張は定時後休憩がないため終業（既定 17:00）以降、
+     * <p>分刻FLGの日は定時後休憩がないため終業（既定 17:00）以降、
      * それ以外は残業開始（既定 17:15）以降を対象とする。
      *
-     * @param intervals      控除済みの労働区間リスト
-     * @param isBusinessTrip 出張FLG
+     * @param intervals        控除済みの労働区間リスト
+     * @param isMinuteOvertime 分刻FLG
      * @return 切り捨てる前の時間外労働（分）
      */
-    private int calcRawOvertimeMinutes(List<int[]> intervals, boolean isBusinessTrip) {
-        int overtimeStart = isBusinessTrip ? schedule.getEndMinutes() : schedule.getOvertimeStartMinutes();
+    private int calcRawOvertimeMinutes(List<int[]> intervals, boolean isMinuteOvertime) {
+        int overtimeStart = isMinuteOvertime ? schedule.getEndMinutes() : schedule.getOvertimeStartMinutes();
         int raw = 0;
         for (int[] iv : intervals) {
             if (iv[1] > overtimeStart) {
@@ -498,15 +510,15 @@ public class DailyAggregator {
      * 08:20〜23:00 は時間外労働が 345分 → 330分に切り捨てられるため、
      * 末尾の 22:45〜23:00 を除いた 22:00〜22:45 の45分が深夜になる。
      *
-     * <p>出張の場合は時間外労働を切り捨てないため、深夜も実際に重なった分をそのまま計上する。
+     * <p>分刻FLGの日は時間外労働を切り捨てないため、深夜も実際に重なった分をそのまま計上する。
      *
-     * @param intervals      控除済みの労働区間リスト
-     * @param isBusinessTrip 出張FLG
+     * @param intervals        控除済みの労働区間リスト
+     * @param isMinuteOvertime 分刻FLG
      * @return 深夜労働時間（分）
      */
-    private int calcLateNightMinutes(List<int[]> intervals, boolean isBusinessTrip) {
+    private int calcLateNightMinutes(List<int[]> intervals, boolean isMinuteOvertime) {
         List<int[]> counted = intervals;
-        if (!isBusinessTrip) {
+        if (!isMinuteOvertime) {
             // 切り捨てで時間外労働に計上されなかった末尾は深夜にも計上しない
             int rawOvertime = calcRawOvertimeMinutes(intervals, false);
             counted = dropTail(intervals, rawOvertime % schedule.getOvertimeUnitMinutes());
@@ -553,23 +565,23 @@ public class DailyAggregator {
      * 所定内労働時間（分）を算出する。
      *
      * <p>実労働のうち、早出（始業より前）にも
-     * 残業（残業開始以降。出張は終業以降）にも
+     * 残業（残業開始以降。分刻FLGの日は終業以降）にも
      * 深夜時間帯にも該当しない時間。割増賃金の対象にならない部分にあたる。
-     * 出張の所定内は 08:20〜17:00（昼休み1時間を除く 460分）が上限になる。
+     * 08:20〜17:00 の所定内は昼休みを除く 475分が上限になる。
      *
      * <p>早出・時間外・深夜は丸め単位（既定30分）で切り捨てるため、
      * 「実労働 − 早出 − 残業 − 深夜」で所定内を求めると切り捨てた端数が所定内に混ざってしまう。
      * それを避けるため、所定内は打刻から直接（切り捨てずに）算出する。
      *
-     * @param intervals      控除済みの労働区間リスト
-     * @param isBusinessTrip 出張FLG
+     * @param intervals        控除済みの労働区間リスト
+     * @param isMinuteOvertime 分刻FLG
      * @return 所定内労働時間（分）
      */
-    private int calcScheduledMinutes(List<int[]> intervals, boolean isBusinessTrip) {
-        // 出張は定時後休憩がなく終業から残業扱い、それ以外は残業開始が起点
-        int overtimeStart = isBusinessTrip ? schedule.getEndMinutes() : schedule.getOvertimeStartMinutes();
+    private int calcScheduledMinutes(List<int[]> intervals, boolean isMinuteOvertime) {
+        // 分刻FLGの日は定時後休憩がなく終業から残業扱い、それ以外は残業開始が起点
+        int overtimeStart = isMinuteOvertime ? schedule.getEndMinutes() : schedule.getOvertimeStartMinutes();
         List<int[]> scheduled = WorkIntervals.deductPeriod(intervals, overtimeStart, Integer.MAX_VALUE);
-        // 始業前は所定内に含めない。出張の早出区間（05:50〜08:20）を除くほか、
+        // 始業前は所定内に含めない。早出区間（05:50〜08:20）を除くほか、
         // 早朝深夜帯 [0, 深夜終了) もこの範囲に含まれる
         scheduled = WorkIntervals.deductPeriod(scheduled, 0, schedule.getStartMinutes());
         scheduled = WorkIntervals.deductPeriod(scheduled,

@@ -62,7 +62,13 @@ public class WriteModify extends ServiceFoundation {
 		LocalDateTime now = LocalDateTime.now();
 		try (
 			PreparedStatement ps = c.prepareStatement(
-				"INSERT INTO T_打刻修正 VALUES(?, ?, (SELECT COUNT(*) + 1 FROM T_打刻修正 WHERE 年月日=? AND 人員CD=?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+				// 列の追加・削除で並びに依存しないよう、列名を明記する。
+				// 出勤時刻〜備考の値の順は、クライアントの EditTable#getModifiedMap が返すリストの順と一致させる
+				"INSERT INTO T_打刻修正"
+					+ " (年月日, 人員CD, 修正ID, 出勤時刻, 外出時刻, 戻り時刻, 退勤時刻,"
+					+ " 早出FLG, 分刻FLG, 前休FLG, 後休FLG, 有給FLG, 代休FLG, 備考, 修正日時, 削除日時)"
+					+ " VALUES(?, ?, (SELECT COUNT(*) + 1 FROM T_打刻修正 WHERE 年月日=? AND 人員CD=?),"
+					+ " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 			);
 		) {
 			for (Map.Entry<Integer, List<Object>> m : map.entrySet()) {

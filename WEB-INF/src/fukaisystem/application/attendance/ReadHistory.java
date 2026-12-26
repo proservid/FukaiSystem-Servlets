@@ -21,9 +21,10 @@ import fukaisystem.foundation.ServiceFoundation;
 /**
  * 日次打刻データの編集履歴を返す
  *
- * <p>版 0 は T_打刻、版 k は k 回目の「修正を反映」後の状態。
- * {@link WriteModify} は 1 回の登録で全行に同じ登録日時を入れるため、
- * T_打刻修正 の登録日時が変わるごとに 1 版とする。
+ * <p>
+ * 版 0 は T_打刻、版 k は k 回目の「修正を反映」後の状態。
+ * {@link WriteModify} は 1 回の登録で全行に同じ日時を入れるため、
+ * T_打刻修正 の修正日時が変わるごとに 1 版とする。
  * 修正行は全項目方式のため、該当者の値を丸ごと置き換えて次の版を作る。
  */
 public class ReadHistory extends ServiceFoundation {
@@ -57,16 +58,16 @@ public class ReadHistory extends ServiceFoundation {
 
 		try (
 			PreparedStatement ps = c.prepareStatement(
-				"SELECT * FROM T_打刻修正 WHERE 年月日=? AND 削除日時 IS NULL ORDER BY 登録日時, 人員CD, 修正ID"
+				"SELECT * FROM T_打刻修正 WHERE 年月日=? AND 削除日時 IS NULL ORDER BY 修正日時, 人員CD, 修正ID"
 			);
 		) {
 			ps.setObject(1, date);
 			ResultSet rs = ps.executeQuery();
 			LocalDateTime current = null;
 			while (rs.next()) {
-				LocalDateTime modified = rs.getObject("登録日時", LocalDateTime.class);
+				LocalDateTime modified = rs.getObject("修正日時", LocalDateTime.class);
 				if (current != null && !current.equals(modified)) {
-					// 登録日時が変わったら、ここまでの修正を 1 版として確定する
+					// 修正日時が変わったら、ここまでの修正を 1 版として確定する
 					versions.add(build(builders));
 					modifiedDates.add(current);
 				}
