@@ -37,8 +37,8 @@ public final class WorkDaily implements Serializable {
     /**
      * 早出（分）: 始業 08:20 より前の実労働時間（30分単位切り捨て）。
      *
-     * <p>出張のみが対象で、認めるのは 05:50〜08:20 の最大2時間30分まで。
-     * 出張以外は始業前を切り捨てるため常に 0。
+     * <p>早出FLGのある日のみが対象で、認めるのは 05:50〜08:20 の最大2時間30分まで。
+     * 早出FLGがなければ始業前を切り捨てるため常に 0。
      */
     private final int earlyWorkMinutes;
 
@@ -57,8 +57,11 @@ public final class WorkDaily implements Serializable {
     /** 日曜フラグ: 日曜の場合 true */
     private final boolean isSunday;
 
-    /** 出張フラグ: 出張の場合 true */
-    private final boolean isBusinessTrip;
+    /** 早出フラグ: 早出を認めた日の場合 true（集計画面の日数に使う） */
+    private final boolean isEarlyWork;
+
+    /** 分刻フラグ: 残業を終業から1分単位で数えた日の場合 true（集計画面の日数に使う） */
+    private final boolean isMinuteOvertime;
 
     /** 遅早フラグ: 遅刻・早退の場合 true */
     private final boolean isLateEarly;
@@ -92,7 +95,8 @@ public final class WorkDaily implements Serializable {
         this.lateEarlyMinutes = b.lateEarlyMinutes;
         this.isHoliday        = b.isHoliday;
         this.isSunday         = b.isSunday;
-        this.isBusinessTrip   = b.isBusinessTrip;
+        this.isEarlyWork      = b.isEarlyWork;
+        this.isMinuteOvertime = b.isMinuteOvertime;
         this.isLateEarly      = b.isLateEarly;
         this.isAbsence        = b.isAbsence;
         this.isCompDay        = b.isCompDay;
@@ -114,7 +118,8 @@ public final class WorkDaily implements Serializable {
     public int           getLateEarlyMinutes() { return lateEarlyMinutes; }
     public boolean       isHoliday()           { return isHoliday;        }
     public boolean       isSunday()            { return isSunday;         }
-    public boolean       isBusinessTrip()      { return isBusinessTrip;   }
+    public boolean       isEarlyWork()         { return isEarlyWork;      }
+    public boolean       isMinuteOvertime()    { return isMinuteOvertime; }
     public boolean       isLateEarly()         { return isLateEarly;      }
     public boolean       isAbsence()           { return isAbsence;        }
     public boolean       isCompDay()           { return isCompDay;        }
@@ -159,7 +164,8 @@ public final class WorkDaily implements Serializable {
         private int           lateEarlyMinutes;
         private boolean       isHoliday;
         private boolean       isSunday;
-        private boolean       isBusinessTrip;
+        private boolean       isEarlyWork;
+        private boolean       isMinuteOvertime;
         private boolean       isLateEarly;
         private boolean       isAbsence;
         private boolean       isCompDay;
@@ -180,7 +186,8 @@ public final class WorkDaily implements Serializable {
         public Builder lateEarlyMinutes(int v)      { this.lateEarlyMinutes = v; return this; }
         public Builder isHoliday(boolean v)         { this.isHoliday        = v; return this; }
         public Builder isSunday(boolean v)          { this.isSunday         = v; return this; }
-        public Builder isBusinessTrip(boolean v)    { this.isBusinessTrip   = v; return this; }
+        public Builder isEarlyWork(boolean v)       { this.isEarlyWork      = v; return this; }
+        public Builder isMinuteOvertime(boolean v)  { this.isMinuteOvertime = v; return this; }
         public Builder isLateEarly(boolean v)       { this.isLateEarly      = v; return this; }
         public Builder isAbsence(boolean v)         { this.isAbsence        = v; return this; }
         public Builder isCompDay(boolean v)         { this.isCompDay        = v; return this; }

@@ -39,22 +39,19 @@ public final class WorkSchedule implements Serializable {
     /** 休憩終了（分）（例: 12:45 → 765） */
     private final int breakEndMinutes;
 
-    /** 出張時の休憩終了（分）。出張は休憩を長めにとる（例: 13:00 → 780） */
-    private final int businessTripBreakEndMinutes;
-
-    /** 残業開始（分）＝定時後休憩の終了（例: 17:15 → 1035。出張は定時後休憩なしのため終業が起点） */
+    /** 残業開始（分）＝定時後休憩の終了（例: 17:15 → 1035。分刻の日は定時後休憩なしのため終業が起点） */
     private final int overtimeStartMinutes;
 
-    /** 残業の計算単位（分）。切り捨てに使う（出張には適用せず1分単位とする） */
+    /** 残業の計算単位（分）。切り捨てに使う（分刻の日には適用せず1分単位とする） */
     private final int overtimeUnitMinutes;
 
     /**
      * 早出として認める最も早い時刻（分）（例: 05:50 → 350）。
-     * 始業までが早出の対象になる（出張のみ）。
+     * 始業までが早出の対象になる（早出の日のみ）。
      */
     private final int earlyWorkStartMinutes;
 
-    /** 早出の計算単位（分）。切り捨てに使う（早出は出張のみが対象のため出張でも切り捨てる） */
+    /** 早出の計算単位（分）。切り捨てに使う（分刻の日でも早出は切り捨てる） */
     private final int earlyWorkUnitMinutes;
 
     /** 深夜時間帯の開始（分）。労働基準法第37条（例: 22:00 → 1320） */
@@ -71,7 +68,6 @@ public final class WorkSchedule implements Serializable {
         this.endMinutes                  = b.endMinutes;
         this.breakStartMinutes           = b.breakStartMinutes;
         this.breakEndMinutes             = b.breakEndMinutes;
-        this.businessTripBreakEndMinutes = b.businessTripBreakEndMinutes;
         this.overtimeStartMinutes        = b.overtimeStartMinutes;
         this.overtimeUnitMinutes         = b.overtimeUnitMinutes;
         this.earlyWorkStartMinutes       = b.earlyWorkStartMinutes;
@@ -87,7 +83,6 @@ public final class WorkSchedule implements Serializable {
     public int getEndMinutes()                  { return endMinutes;                  }
     public int getBreakStartMinutes()           { return breakStartMinutes;           }
     public int getBreakEndMinutes()             { return breakEndMinutes;             }
-    public int getBusinessTripBreakEndMinutes() { return businessTripBreakEndMinutes; }
     public int getOvertimeStartMinutes()        { return overtimeStartMinutes;        }
     public int getOvertimeUnitMinutes()         { return overtimeUnitMinutes;         }
     public int getEarlyWorkStartMinutes()       { return earlyWorkStartMinutes;       }
@@ -141,9 +136,9 @@ public final class WorkSchedule implements Serializable {
     @Override
     public String toString() {
         return String.format(
-            "WorkSchedule{始業=%s, 終業=%s, 休憩=%s〜%s(出張は%sまで), 残業開始=%s, 深夜=%s〜翌%s}",
+            "WorkSchedule{始業=%s, 終業=%s, 休憩=%s〜%s, 残業開始=%s, 深夜=%s〜翌%s}",
             format(startMinutes), format(endMinutes),
-            format(breakStartMinutes), format(breakEndMinutes), format(businessTripBreakEndMinutes),
+            format(breakStartMinutes), format(breakEndMinutes),
             format(overtimeStartMinutes),
             format(lateNightStartMinutes), format(lateNightEndMinutes));
     }
@@ -172,7 +167,6 @@ public final class WorkSchedule implements Serializable {
         private int endMinutes                  = UNSET;
         private int breakStartMinutes           = UNSET;
         private int breakEndMinutes             = UNSET;
-        private int businessTripBreakEndMinutes = UNSET;
         private int overtimeStartMinutes        = UNSET;
         private int overtimeUnitMinutes         = UNSET;
         private int earlyWorkStartMinutes       = UNSET;
@@ -187,7 +181,6 @@ public final class WorkSchedule implements Serializable {
         public Builder endTime(LocalTime v)                  { this.endMinutes                  = toMinutes("終業",         v); return this; }
         public Builder breakStartTime(LocalTime v)           { this.breakStartMinutes           = toMinutes("休憩開始",     v); return this; }
         public Builder breakEndTime(LocalTime v)             { this.breakEndMinutes             = toMinutes("休憩終了",     v); return this; }
-        public Builder businessTripBreakEndTime(LocalTime v) { this.businessTripBreakEndMinutes = toMinutes("出張休憩終了", v); return this; }
         public Builder overtimeStartTime(LocalTime v)        { this.overtimeStartMinutes        = toMinutes("残業開始",     v); return this; }
         public Builder earlyWorkStartTime(LocalTime v)       { this.earlyWorkStartMinutes       = toMinutes("早出開始",     v); return this; }
         public Builder lateNightStartTime(LocalTime v)       { this.lateNightStartMinutes       = toMinutes("深夜開始",     v); return this; }
@@ -209,7 +202,6 @@ public final class WorkSchedule implements Serializable {
             require(endMinutes,                  "終業");
             require(breakStartMinutes,           "休憩開始");
             require(breakEndMinutes,             "休憩終了");
-            require(businessTripBreakEndMinutes, "出張休憩終了");
             require(overtimeStartMinutes,        "残業開始");
             require(overtimeUnitMinutes,         "残業単位");
             require(earlyWorkStartMinutes,       "早出開始");
@@ -221,8 +213,7 @@ public final class WorkSchedule implements Serializable {
             order("早出開始",     earlyWorkStartMinutes,       "始業",         startMinutes);
             order("始業",         startMinutes,                "休憩開始",     breakStartMinutes);
             order("休憩開始",     breakStartMinutes,           "休憩終了",     breakEndMinutes);
-            order("休憩終了",     breakEndMinutes,             "出張休憩終了", businessTripBreakEndMinutes);
-            order("出張休憩終了", businessTripBreakEndMinutes, "終業",         endMinutes);
+            order("休憩終了",     breakEndMinutes,             "終業",         endMinutes);
             order("終業",         endMinutes,                  "残業開始",     overtimeStartMinutes);
             order("深夜終了",     lateNightEndMinutes,         "深夜開始",     lateNightStartMinutes);
 

@@ -64,7 +64,7 @@ public class ReadAll extends ServiceFoundation {
 				+ "土休実労働, 日曜実労働, 実労働合計,"
 				// 30分単位に切り捨てた端数（実労働のうち所定内・早出・残業・深夜のいずれにも計上されない分）
 				+ "実労働合計 - 所定内合計 - 早出合計 - 残業合計 - 深夜合計 AS 切捨,"
-				+ "遅早, 出勤, 土休, 日曜, 出張, 欠勤, 前休 + 後休 + 有給 AS 有給"
+				+ "遅早, 出勤, 土休, 日曜, 早出日数, 分刻日数, 欠勤, 前休 + 後休 + 有給 AS 有給"
 				+ " FROM (SELECT 人員CD,"
 				+ " SUM(実労働時間) AS 実労働合計,"
 				+ " SUM(CASE WHEN 土休FLG='true' THEN 実労働時間 ELSE 0 END) AS 土休実労働,"
@@ -73,7 +73,7 @@ public class ReadAll extends ServiceFoundation {
 				+ " SUM(所定内) AS 所定内合計,"
 				+ " SUM(CASE WHEN 土休FLG='true' THEN 所定内 ELSE 0 END) AS 土休所定内,"
 				+ " SUM(CASE WHEN 日曜FLG='true' THEN 所定内 ELSE 0 END) AS 日曜所定内,"
-				// 早出は出張のみが対象。所定内・残業・深夜のいずれとも重ならない
+				// 早出は早出FLGの日のみが対象。所定内・残業・深夜のいずれとも重ならない
 				+ " SUM(早出) AS 早出合計,"
 				+ " SUM(CASE WHEN 土休FLG='true' THEN 早出 ELSE 0 END) AS 土休早出,"
 				+ " SUM(CASE WHEN 日曜FLG='true' THEN 早出 ELSE 0 END) AS 日曜早出,"
@@ -90,7 +90,8 @@ public class ReadAll extends ServiceFoundation {
 				+ " SUM(CASE WHEN 欠勤FLG='false' AND 有給FLG='false' AND 代休FLG='false' THEN 1 ELSE 0 END) AS 出勤,"
 				+ " SUM(CASE WHEN 土休FLG='true' THEN 1 ELSE 0 END) AS 土休,"
 				+ " SUM(CASE WHEN 日曜FLG='true' THEN 1 ELSE 0 END) AS 日曜,"
-				+ " SUM(CASE WHEN 出張FLG='true' THEN 1 ELSE 0 END) AS 出張,"
+				+ " SUM(CASE WHEN 早出FLG='true' THEN 1 ELSE 0 END) AS 早出日数,"
+				+ " SUM(CASE WHEN 分刻FLG='true' THEN 1 ELSE 0 END) AS 分刻日数,"
 				+ " SUM(CASE WHEN 欠勤FLG='true' THEN 1 ELSE 0 END) AS 欠勤,"
 				+ " SUM(CASE WHEN 前休FLG='true' THEN 0.5 ELSE 0 END) AS 前休,"
 				+ " SUM(CASE WHEN 後休FLG='true' THEN 0.5 ELSE 0 END) AS 後休,"
@@ -134,7 +135,8 @@ public class ReadAll extends ServiceFoundation {
 				v.add(rs.getInt("出勤"));
 				v.add(rs.getInt("土休"));
 				v.add(rs.getInt("日曜"));
-				v.add(rs.getInt("出張"));
+				v.add(rs.getInt("早出日数"));
+				v.add(rs.getInt("分刻日数"));
 				v.add(rs.getInt("欠勤"));
 				v.add(rs.getFloat("有給"));
 				dataVector.add(v);

@@ -114,8 +114,7 @@ public class ReadRecords extends ServiceFoundation {
 	/**
 	 * T_打刻修正 の現在行をビルダーに適用する
 	 *
-	 * <p>
-	 * 全項目方式のため、時刻・各FLG・備考をすべて修正行の値で置き換える
+	 * <p>全項目方式のため、時刻・各FLG・備考をすべて修正行の値で置き換える
 	 * （時刻の NULL は「時刻なし」として設定する）。カード番号は修正対象外のため変更しない。
 	 *
 	 * @param builder 適用先のビルダー
@@ -128,7 +127,8 @@ public class ReadRecords extends ServiceFoundation {
 			.goOut(rs.getObject("外出時刻", LocalTime.class))
 			.returnIn(rs.getObject("戻り時刻", LocalTime.class))
 			.clockOut(rs.getObject("退勤時刻", LocalTime.class))
-			.businessTrip(rs.getBoolean("出張FLG"))
+			.earlyWork(rs.getBoolean("早出FLG"))
+			.minuteOvertime(rs.getBoolean("分刻FLG"))
 			.amPaidHoliday(rs.getBoolean("前休FLG"))
 			.pmPaidHoliday(rs.getBoolean("後休FLG"))
 			.paidHoliday(rs.getBoolean("有給FLG"))

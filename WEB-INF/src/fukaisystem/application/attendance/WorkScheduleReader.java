@@ -51,7 +51,6 @@ public final class WorkScheduleReader {
 				.endTime(time(rs, "終業"))
 				.breakStartTime(time(rs, "休憩開始"))
 				.breakEndTime(time(rs, "休憩終了"))
-				.businessTripBreakEndTime(time(rs, "出張休憩終了"))
 				.overtimeStartTime(time(rs, "残業開始"))
 				.overtimeUnit(rs.getInt("残業単位分"))
 				.earlyWorkStartTime(time(rs, "早出開始"))
